@@ -1,0 +1,209 @@
+// Aktualizacja danych aplikacji "Kakao – kurs i prognoza".
+// Uruchamiany codziennie przez GitHub Actions (Node 20+, bez zależności).
+// Pobiera: notowania CC=F i indeks dolara (Yahoo Finance), pozycje funduszy (CFTC),
+// opady w regionach upraw (Open-Meteo). Liczy model pozycji funduszy i zapisuje data/data.json.
+// Każde źródło jest niezależne: gdy któreś zawiedzie, zostaje poprzednia wersja tej sekcji.
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const DAY = 864e5;
+const OUT = new URL('../data/data.json', import.meta.url);
+const W0 = 2088;                 // tydzień od 2010-01-04 (poniedziałek)
+const TRAIN_FROM = '2013-01-07'; // początek próby uczącej (zgodnie z badaniem z 02.12.2026)
+const TEST_FROM = '2018-01-01';
+const MIN_VOL = 1000;            // sesje o mniejszym obrocie = rolowanie kontraktu
+const SIG_K = 1.0;               // próg sygnału: |prognoza tygodniowa| > 1,0 odchylenia std. prognoz historycznych
+const COST = 0.001;              // koszt zmiany pozycji w teście (0,1%)
+const LOCS = { lat: [5.78, 6.88, 4.75, 5.84, 6.73, 6.69, 7.34, 6.21], lon: [-6.60, -6.45, -6.64, -5.36, -3.49, -1.62, -2.33, -2.49] };
+const CI = [0, 1, 2, 3, 4], GH = [5, 6, 7];
+
+export const dayOf = ms => Math.floor(ms / DAY);
+export const weekOf = day => Math.floor((day + 3) / 7);
+export const weekDate = w => new Date((w * 7 - 3) * DAY).toISOString().slice(0, 10);
+const iso = day => new Date(day * DAY).toISOString().slice(0, 10);
+
+let fetchImpl = globalThis.fetch;
+export function setFetch(f) { fetchImpl = f; }
+async function getJSON(url, tries = 3) {
+  let err;
+  for (let i = 0; i < tries; i++) {
+    try {
+      const r = await fetchImpl(url, { headers: { 'User-Agent': 'Mozilla/5.0 (kakao-app)', Accept: 'application/json' } });
+      if (!r.ok) throw new Error(r.status + ' ' + url);
+      return await r.json();
+    } catch (e) { err = e; await new Promise(s => setTimeout(s, 2000 * (i + 1))); }
+  }
+  throw err;
+}
+async function yahoo(sym, fromDay) {
+  const p2 = Math.floor(Date.now() / 1000) + 86400;
+  const path = `/v8/finance/chart/${encodeURIComponent(sym)}?period1=${fromDay * 86400}&period2=${p2}&interval=1d`;
+  let j;
+  try { j = await getJSON('https://query1.finance.yahoo.com' + path); }
+  catch { j = await getJSON('https://query2.finance.yahoo.com' + path); }
+  const r = j.chart.result[0], q = r.indicators.quote[0];
+  return { meta: r.meta, rows: r.timestamp.map((t, i) => ({ day: dayOf(t * 1000 + 6 * 3600e3), c: q.close[i], v: q.volume?.[i] ?? 0 })).filter(e => e.c != null) };
+}
+
+// ---------- statystyka ----------
+const mean = a => a.reduce((s, x) => s + x, 0) / a.length;
+function rolling(arr, n, minp, f) {
+  return arr.map((_, i) => { const w = arr.slice(Math.max(0, i - n + 1), i + 1).filter(x => x != null && !isNaN(x)); return w.length >= minp ? f(w) : NaN; });
+}
+const sd1 = w => { const m = mean(w); return Math.sqrt(w.reduce((s, x) => s + (x - m) ** 2, 0) / (w.length - 1)); };
+function solve3(A, b) { // eliminacja Gaussa
+  const n = b.length, M = A.map((r, i) => [...r, b[i]]);
+  for (let c = 0; c < n; c++) {
+    let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+    [M[c], M[p]] = [M[p], M[c]];
+    for (let r = 0; r < n; r++) if (r !== c) { const f = M[r][c] / M[c][c]; for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k]; }
+  }
+  return M.map((r, i) => r[n] / r[i]);
+}
+// regresja grzbietowa na standaryzowanych cechach (jak sklearn: StandardScaler + Ridge)
+export function ridge(X, y, alpha = 50) {
+  const k = X[0].length, n = X.length;
+  const mx = [...Array(k)].map((_, j) => mean(X.map(r => r[j])));
+  const sx = [...Array(k)].map((_, j) => Math.sqrt(mean(X.map(r => (r[j] - mx[j]) ** 2))) || 1);
+  const Z = X.map(r => r.map((v, j) => (v - mx[j]) / sx[j])), my = mean(y);
+  const A = [...Array(k)].map((_, a) => [...Array(k)].map((_, b) => Z.reduce((s, r) => s + r[a] * r[b], 0) + (a === b ? alpha : 0)));
+  const bz = solve3(A, [...Array(k)].map((_, a) => Z.reduce((s, r, i) => s + r[a] * (y[i] - my), 0)));
+  const b = bz.map((v, j) => v / sx[j]);
+  return { b, b0: my - b.reduce((s, v, j) => s + v * mx[j], 0) };
+}
+const predict = (m, x) => m.b0 + m.b.reduce((s, v, j) => s + v * x[j], 0);
+
+// ---------- model pozycji funduszy ----------
+export function cotModel(wPrice, wMM, wNow) {
+  const N = wNow - W0 + 1, idx = w => w - W0;
+  const lp = [...Array(N)].map((_, i) => wPrice.has(W0 + i) ? Math.log(wPrice.get(W0 + i)) : NaN);
+  const mm = [...Array(N)].map((_, i) => wMM.has(W0 + i) ? wMM.get(W0 + i) : NaN);
+  const lag = mm.map((_, i) => i >= 1 ? mm[i - 1] : NaN);
+  const ch4 = lag.map((v, i) => i >= 5 ? mm[i - 1] - mm[i - 5] : NaN);
+  const mu = rolling(lag, 156, 52, mean), sg = rolling(lag, 156, 52, sd1);
+  const z = lag.map((v, i) => (v - mu[i]) / sg[i]);
+  const feats = i => [lag[i], ch4[i], z[i]];
+  const ok = v => v != null && isFinite(v);
+  const trainFrom = idx(weekOf(Date.parse(TRAIN_FROM) / DAY)), testFrom = idx(weekOf(Date.parse(TEST_FROM) / DAY));
+  const res = {};
+  for (const H of [1, 2]) {
+    const D = [];
+    for (let i = trainFrom; i < N - H; i++) { const x = feats(i), y = lp[i + H] - lp[i]; if (x.every(ok) && ok(y)) D.push({ i, x, y }); }
+    const test = D.filter(d => d.i >= testFrom); let m = null; const P = [], Y = [];
+    test.forEach((d, k) => {
+      if (k % 8 === 0) { const tr = D.filter(e => e.i <= d.i - H); m = ridge(tr.map(e => e.x), tr.map(e => e.y)); }
+      P.push(predict(m, d.x)); Y.push(d.y);
+    });
+    if (H === 1) { res.wf = test.map((d, k) => ({ w: W0 + d.i, p: P[k], y: d.y })); }
+    const full = ridge(D.map(e => e.x), D.map(e => e.y)), xNow = feats(N - 1);
+    if (H === 1) res.feats = feats, res.fullM = full;
+    res[H] = { pred: xNow.every(ok) ? predict(full, xNow) : 0, x: xNow, n: Y.length,
+      maeM: mean(Y.map((y, k) => Math.abs(Math.exp(y) - Math.exp(P[k])))), maeN: mean(Y.map(y => Math.abs(Math.exp(y) - 1))),
+      hit: mean(Y.map((y, k) => Math.sign(y) === Math.sign(P[k]) ? 1 : 0)), up: mean(Y.map(y => y > 0 ? 1 : 0)) };
+  }
+  const hist = []; for (let i = Math.max(0, N - 157); i < N; i++) if (ok(mm[i])) hist.push([W0 + i, mm[i]]);
+  const signal = signals(res.wf, res.fullM, res.feats, N, ok);
+  return { pred1: res[1].pred, pred2: res[2].pred, x: res[1].x, last: hist[hist.length - 1], hist, period: TEST_FROM.slice(0, 4) + '–' + new Date().getUTCFullYear(),
+    bt: { 1: (({ n, maeM, maeN, hit, up }) => ({ n, maeM, maeN, hit, up }))(res[1]), 2: (({ n, maeM, maeN, hit, up }) => ({ n, maeM, maeN, hit, up }))(res[2]) }, signal };
+}
+
+// ---------- sygnały KUP / SPRZEDAJ / CZEKAJ ----------
+// Pozycja ustalana na zamknięciu ostatniej sesji tygodnia i trzymana do zamknięcia kolejnego tygodnia.
+// Próg liczony wyłącznie z prognoz dostępnych wcześniej (bez zaglądania w przyszłość).
+const LABEL = { 1: 'KUP', '-1': 'SPRZEDAJ', 0: 'CZEKAJ' };
+export function signals(wf, fullM, feats, N, ok) {
+  const pos = [], thrs = [];
+  wf.forEach((e, k) => {
+    const past = wf.slice(0, k).map(x => x.p);
+    const thr = past.length >= 20 ? SIG_K * sd1(past) : NaN;
+    thrs.push(thr); pos.push(isFinite(thr) ? (e.p > thr ? 1 : e.p < -thr ? -1 : 0) : 0);
+  });
+  let eq = 1, peak = 1, mdd = 0, prev = 0, trades = 0, act = 0, hits = 0; const years = {}, curve = [];
+  wf.forEach((e, k) => {
+    const r = pos[k] * (Math.exp(e.y) - 1) - Math.abs(pos[k] - prev) * COST;
+    if (pos[k] !== prev) trades++; prev = pos[k];
+    if (pos[k]) { act++; if (pos[k] * e.y > 0) hits++; }
+    eq *= 1 + r; peak = Math.max(peak, eq); mdd = Math.min(mdd, eq / peak - 1);
+    const y = weekDate(e.w).slice(0, 4); years[y] = (years[y] ?? 1) * (1 + r);
+    curve.push([e.w, +eq.toFixed(4)]);
+  });
+  const days = (Date.parse(weekDate(wf.at(-1).w)) - Date.parse(weekDate(wf[0].w))) / DAY;
+  const bh = wf.reduce((a, e) => a * Math.exp(e.y), 1);
+  const thrNow = SIG_K * sd1(wf.map(x => x.p));
+  const sig = i => { const x = feats(i); if (!x.every(ok)) return null; const p = predict(fullM, x); return { p, pos: p > thrNow ? 1 : p < -thrNow ? -1 : 0 }; };
+  const nxt = sig(N - 1), cur = sig(N - 2);
+  return {
+    k: SIG_K, thr: thrNow, cost: COST,
+    next: nxt && { ...nxt, label: LABEL[nxt.pos], from: iso((N - 1 + W0) * 7 - 3 + 4) },   // od zamknięcia piątku bieżącego tygodnia
+    current: cur && { ...cur, label: LABEL[cur.pos], from: iso((N - 2 + W0) * 7 - 3 + 4) }, // trzymana od zamknięcia poprzedniego piątku
+    stats: { ann: Math.pow(eq, 365.25 / days) - 1, annBH: Math.pow(bh, 365.25 / days) - 1, mdd, trades, inMarket: act / wf.length, hit: act ? hits / act : 0, weeks: wf.length,
+      years: Object.fromEntries(Object.entries(years).map(([y, v]) => [y, v - 1])), from: weekDate(wf[0].w), to: weekDate(wf.at(-1).w) },
+    hist: wf.map((e, k) => [e.w, pos[k]]), curve
+  };
+}
+
+// ---------- źródła ----------
+async function getPrices() {
+  const { meta, rows } = await yahoo('CC=F', dayOf(Date.parse('2010-01-01')));
+  const liquid = rows.filter(e => e.v >= MIN_VOL);
+  const weekly = new Map(); for (const e of liquid) weekly.set(weekOf(e.day), Math.round(e.c));
+  const from = dayOf(Date.parse('2023-01-01'));
+  return { daily: liquid.filter(e => e.day >= from).map(e => [e.day, Math.round(e.c)]), weekly, asOf: new Date(meta.regularMarketTime * 1000).toISOString() };
+}
+async function getDxy() {
+  const { rows } = await yahoo('DX-Y.NYB', dayOf(Date.parse('2026-01-01')) - 400);
+  const weekly = new Map(); for (const e of rows) weekly.set(weekOf(e.day), e.c);
+  const v = [...weekly.values()], L = v.length;
+  return { last: v[L - 1], ch1: v[L - 1] / v[L - 2] - 1, ch4: v[L - 1] / v[L - 5] - 1 };
+}
+async function getCot() {
+  const u = 'https://publicreporting.cftc.gov/resource/72hh-3qpy.json?$select=report_date_as_yyyy_mm_dd,m_money_positions_long_all,m_money_positions_short_all,open_interest_all&cftc_contract_market_code=073732&$where=report_date_as_yyyy_mm_dd%3E%3D%272010-01-01%27&$order=report_date_as_yyyy_mm_dd&$limit=5000';
+  const j = await getJSON(u), m = new Map();
+  for (const e of j) {
+    const w = weekOf(dayOf(Date.parse(e.report_date_as_yyyy_mm_dd.slice(0, 10) + 'T00:00:00Z')));
+    m.set(w, Math.round((e.m_money_positions_long_all - e.m_money_positions_short_all) / e.open_interest_all * 1000) / 10);
+  }
+  return m;
+}
+async function getWeather(today) {
+  const q = `latitude=${LOCS.lat}&longitude=${LOCS.lon}&timezone=GMT`;
+  const fc = await getJSON(`https://api.open-meteo.com/v1/forecast?${q}&daily=precipitation_sum&past_days=31&forecast_days=16`);
+  const ar = await getJSON(`https://archive-api.open-meteo.com/v1/archive?${q}&daily=precipitation_sum&start_date=2010-01-01&end_date=2025-12-31`);
+  const doy = t => { const d = new Date(t + 'T00:00:00Z'); return Math.min(364, Math.floor((d - Date.UTC(d.getUTCFullYear(), 0, 1)) / DAY)); };
+  const clim = ar.map(loc => { // norma dzienna, wygładzona ±7 dni
+    const s = new Array(365).fill(0), n = new Array(365).fill(0);
+    loc.daily.time.forEach((t, i) => { const v = loc.daily.precipitation_sum[i]; if (v == null) return; const k = doy(t); for (let o = -7; o <= 7; o++) { const j = (k + o + 365) % 365; s[j] += v; n[j]++; } });
+    return s.map((x, i) => n[i] ? x / n[i] : 0);
+  });
+  const T = fc[0].daily.time, tIso = iso(today), end14 = iso(today + 13);
+  const agg = (ids, a, b) => { let x = 0, c = 0; for (const i of ids) fc[i].daily.time.forEach((t, k) => { if (t < a || t > b) return; x += fc[i].daily.precipitation_sum[k] ?? 0; c += clim[i][doy(t)]; }); return [Math.round(x / ids.length), Math.round(c / ids.length)]; };
+  const all = [...CI, ...GH];
+  const daily = T.map((t, k) => [t, +(mean(all.map(i => fc[i].daily.precipitation_sum[k] ?? 0))).toFixed(1), +(mean(all.map(i => clim[i][doy(t)]))).toFixed(1)]);
+  return { today: tIso, past30: { ci: agg(CI, T[0], iso(today - 1)), gh: agg(GH, T[0], iso(today - 1)) }, next14: { ci: agg(CI, tIso, end14), gh: agg(GH, tIso, end14) }, daily };
+}
+
+// ---------- główna procedura ----------
+export async function main() {
+  let prev = {}; try { prev = JSON.parse(await readFile(OUT, 'utf8')); } catch {}
+  const now = Date.now(), today = dayOf(now), wNow = weekOf(today), out = { ...prev, updated: new Date(now).toISOString(), errors: [] };
+  const step = async (name, fn) => { try { return await fn(); } catch (e) { out.errors.push(name + ': ' + e.message); console.error(name, e); return null; } };
+  const px = await step('notowania', getPrices);
+  if (px) out.price = { asOf: px.asOf, rows: px.daily };
+  const mm = await step('CFTC', getCot);
+  if (px && mm) { const c = await step('model', async () => cotModel(px.weekly, mm, wNow)); if (c) out.cot = c; }
+  const dx = await step('dolar', getDxy); if (dx) out.dxy = dx;
+  const wx = await step('pogoda', () => getWeather(today)); if (wx) out.wx = wx;
+  out.fresh = { price: !!px, cot: !!mm, dxy: !!dx, wx: !!wx };
+  const was = prev.cot?.signal?.next, nxt = out.cot?.signal?.next;
+  if (nxt && (!was || nxt.label !== was.label)) {
+    const last = out.price.rows.at(-1)[1];
+    out.notify = { title: 'Kakao: sygnał ' + nxt.label, body: `Model zmienił sygnał${was ? ' z ' + was.label : ''} na ${nxt.label} od zamknięcia sesji ${nxt.from.split('-').reverse().join('.')}. Kurs ${last} USD/t.`, at: out.updated };
+    await writeFile(join(tmpdir(), 'kakao-notify.json'), JSON.stringify(out.notify)).catch(() => {});
+  } else delete out.notify;
+  if (!out.price) throw new Error('Brak notowań – nie zapisuję pliku. ' + out.errors.join('; '));
+  await mkdir(new URL('../data/', import.meta.url), { recursive: true });
+  await writeFile(OUT, JSON.stringify(out));
+  console.log('Zapisano data.json', { sesji: out.price.rows.length, bledy: out.errors });
+}
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) await main();

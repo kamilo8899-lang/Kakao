@@ -1,0 +1,455 @@
+// ===== Model analityczny (wspólny dla strony i testów) =====
+const M = (() => {
+  const DAY = 864e5;
+  const GAP = 6; // przerwa > 6 dni kalendarzowych = rolowanie kontraktu / brak płynnych notowań
+  function decode(str, firstISO) {
+    let day = Math.round(Date.parse(firstISO + 'T00:00:00Z') / DAY);
+    const rows = [];
+    str.trim().split(',').forEach((t, i) => {
+      if (i === 0) { rows.push({ d: day, c: +t }); return; }
+      const [g, c] = t.split(':'); day += +g; rows.push({ d: day, c: +c });
+    });
+    return rows;
+  }
+  function iso(d) { return new Date(d * DAY).toISOString().slice(0, 10); }
+  // zwroty logarytmiczne; null przy przerwie w danych
+  function returns(rows) {
+    const r = [null];
+    for (let i = 1; i < rows.length; i++)
+      r.push(rows[i].d - rows[i - 1].d > GAP ? null : Math.log(rows[i].c / rows[i - 1].c));
+    return r;
+  }
+  function validBefore(r, t, n) { // ostatnie n prawidłowych zwrotów do indeksu t włącznie
+    const out = [];
+    for (let i = t; i > 0 && out.length < n; i--) if (r[i] != null) out.unshift(r[i]);
+    return out;
+  }
+  function ewmaVol(r, t, lam = 0.94, n = 250) {
+    const x = validBefore(r, t, n); if (x.length < 20) return null;
+    let v = x.slice(0, 20).reduce((a, b) => a + b * b, 0) / 20;
+    for (const e of x.slice(20)) v = lam * v + (1 - lam) * e * e;
+    return Math.sqrt(v);
+  }
+  // AR(1) na zwrotach, OLS z ostatnich n obserwacji (tylko pary bez przerwy)
+  function ar1(r, t, n = 250) {
+    const xs = [], ys = [];
+    for (let i = t; i > 1 && xs.length < n; i--)
+      if (r[i] != null && r[i - 1] != null) { xs.push(r[i - 1]); ys.push(r[i]); }
+    if (xs.length < 30) return { a: 0, b: 0 };
+    const mx = xs.reduce((a, b) => a + b) / xs.length, my = ys.reduce((a, b) => a + b) / ys.length;
+    let sxy = 0, sxx = 0;
+    for (let k = 0; k < xs.length; k++) { sxy += (xs[k] - mx) * (ys[k] - my); sxx += (xs[k] - mx) ** 2; }
+    let b = sxx ? sxy / sxx : 0; b = Math.max(-0.5, Math.min(0.5, b));
+    return { a: my - b * mx, b };
+  }
+  // prognoza skumulowanego zwrotu logarytmicznego na h sesji
+  function meanPath(r, t, H) {
+    const { a, b } = ar1(r, t);
+    let last = null; for (let i = t; i > 0; i--) if (r[i] != null) { last = r[i]; break; }
+    // momentum: średnia krocząca wykładnicza zwrotów (halflife ~10 sesji), wygaszana
+    const x = validBefore(r, t, 60); let ema = 0, w = 0; const lam = Math.pow(0.5, 1 / 10);
+    x.forEach((e, k) => { const wt = Math.pow(lam, x.length - 1 - k); ema += wt * e; w += wt; });
+    ema = w ? ema / w : 0;
+    const path = []; let cumAR = 0, prev = last ?? 0, cumMom = 0;
+    for (let h = 1; h <= H; h++) {
+      prev = a * 0.5 + b * prev; // dryf AR zmniejszony o połowę (ostrożność)
+      cumAR += prev;
+      cumMom += ema * 0.35 * Math.pow(0.85, h - 1);
+      path.push(0.5 * cumAR + 0.5 * cumMom);
+    }
+    return path;
+  }
+  // backtest typu walk-forward: kalibruje przedziały i mierzy trafność
+  function backtest(rows, r, h, N = 250) {
+    const res = [];
+    const end = rows.length - 1 - h;
+    for (let t = end; t > 60 && res.length < N; t--) {
+      let ok = true; for (let k = t + 1; k <= t + h; k++) if (r[k] == null) { ok = false; break; }
+      if (!ok) continue;
+      const s = ewmaVol(r, t); if (!s) continue;
+      const mu = 0;
+      const act = Math.log(rows[t + h].c / rows[t].c);
+      res.push({ t, mu, act, z: (act - mu) / (s * Math.sqrt(h)) });
+    }
+    const n = res.length;
+    const maeM = res.reduce((a, e) => a + Math.abs(Math.exp(e.act) - Math.exp(e.mu)), 0) / n;
+    const maeN = res.reduce((a, e) => a + Math.abs(Math.exp(e.act) - 1), 0) / n;
+    const dirN = res.filter(e => e.mu !== 0 && e.act !== 0);
+    const hit = dirN.filter(e => Math.sign(e.mu) === Math.sign(e.act)).length / dirN.length;
+    const up = res.filter(e => e.act > 0).length / n;
+    const zs = res.map(e => e.z).sort((a, b) => a - b);
+    const q = p => zs[Math.min(n - 1, Math.max(0, Math.round(p * (n - 1))))];
+    return { n, maeM, maeN, hit, up, q10: q(0.10), q90: q(0.90), q025: q(0.025), q975: q(0.975),
+      cov80: res.filter(e => Math.abs(e.z) <= 1.2816 * (q(0.90) - q(0.10)) / (2 * 1.2816)).length / n };
+  }
+  function sma(rows, n) {
+    return rows.map((_, i) => i < n - 1 ? null : rows.slice(i - n + 1, i + 1).reduce((a, e) => a + e.c, 0) / n);
+  }
+  function rsi(r, n = 14) { // Wilder, na prawidłowych zwrotach
+    const out = r.map(() => null); let ag = 0, al = 0, k = 0;
+    for (let i = 1; i < r.length; i++) {
+      if (r[i] == null) { out[i] = out[i - 1]; continue; }
+      const g = Math.max(r[i], 0), l = Math.max(-r[i], 0); k++;
+      if (k <= n) { ag += g / n; al += l / n; if (k < n) continue; }
+      else { ag = (ag * (n - 1) + g) / n; al = (al * (n - 1) + l) / n; }
+      out[i] = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+    }
+    return out;
+  }
+  function histVol(r, t, n = 20) {
+    const x = validBefore(r, t, n); if (x.length < n) return null;
+    const m = x.reduce((a, b) => a + b) / n;
+    return Math.sqrt(x.reduce((a, b) => a + (b - m) ** 2, 0) / (n - 1) * 252);
+  }
+  function nextSessions(d, H) { // kolejne dni robocze (bez świąt giełdowych)
+    const out = []; let x = d;
+    while (out.length < H) { x++; const wd = new Date(x * DAY).getUTCDay(); if (wd && wd !== 6) out.push(x); }
+    return out;
+  }
+  // średnia ścieżka z modelu pozycji funduszy (CFTC): prognoza tygodniowa p1 i dwutygodniowa p2
+  function cotPath(F, H) {
+    const p1 = F ? F.cot.pred1 : 0, p2 = F ? F.cot.pred2 : 0, out = [];
+    for (let h = 1; h <= H; h++) out.push(h <= 5 ? p1 * h / 5 : p1 + (p2 - p1) * (h - 5) / 5);
+    return out;
+  }
+  function analyse(rows, F) {
+    const r = returns(rows), t = rows.length - 1, H = 7;
+    const s = ewmaVol(r, t), path = cotPath(F, H);
+    const bt = { 3: backtest(rows, r, 3), 7: backtest(rows, r, 7) };
+    // kalibracja przedziałów: symetryczny mnożnik szerokości z backtestu (rozstęp kwantyli błędów)
+    const k80 = b => (b.q90 - b.q10) / (2 * 1.2816), k95 = b => (b.q975 - b.q025) / (2 * 1.96);
+    const kk = (h, f) => { const a = f(bt[3]), c = f(bt[7]); return h <= 3 ? a : a + (c - a) * (h - 3) / 4; };
+    const days = nextSessions(rows[t].d, H), last = rows[t].c;
+    const fc = path.map((mu, i) => {
+      const h = i + 1, sd = s * Math.sqrt(h), z80 = 1.2816 * kk(h, k80), z95 = 1.96 * kk(h, k95);
+      return { d: days[i], h, p: last * Math.exp(mu), lo: last * Math.exp(mu - z80 * sd), hi: last * Math.exp(mu + z80 * sd),
+        lo95: last * Math.exp(mu - z95 * sd), hi95: last * Math.exp(mu + z95 * sd) };
+    });
+    return { r, s, fc, bt, sma20: sma(rows, 20), sma50: sma(rows, 50), sma200: sma(rows, 200), rsi: rsi(r),
+      vol20: histVol(r, t), vol250: histVol(r, t, 250), GAP };
+  }
+  return { decode, iso, returns, analyse, DAY, GAP };
+})();
+
+
+{
+let FUND = null;
+const VAPID_PUBLIC = 'BCfSbjg5zeANFMxuvG4WePtJkOgnXl84b0RbTWjlcPEoHvJKD28xpWoUK7zLzOK5EBQuBT7QBntfE9IiWB5CrL0';
+const nf = new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 0 });
+const pf = new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 1, minimumFractionDigits: 1, signDisplay: 'exceptZero' });
+const pc = new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 0, style: 'percent' });
+const fmtD = (d, y = true) => { const x = new Date(d * M.DAY); const s = String(x.getUTCDate()).padStart(2, '0') + '.' + String(x.getUTCMonth() + 1).padStart(2, '0'); return y ? s + '.' + x.getUTCFullYear() : s; };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const $ = id => document.getElementById(id);
+let rows, A, note, range = 126;
+try { range = +(localStorage.getItem('kakao-range') || 126); } catch (e) {}
+
+function render() {
+  A = M.analyse(rows, FUND);
+  const t = rows.length - 1, last = rows[t], prev = rows[t - 1], f3 = A.fc[2], f7 = A.fc[6];
+  const ch = (last.c / prev.c - 1) * 100, gap = last.d - prev.d > M.GAP;
+  const w7 = (f7.hi - f7.lo) / 2, d7 = f7.p - last.c;
+  const dir = Math.abs(d7) < w7 * 0.25 ? 'model nie widzi wyraźnego kierunku na tydzień' : d7 > 0 ? 'model wskazuje lekką przewagę wzrostów na tydzień' : 'model wskazuje lekką przewagę spadków na tydzień';
+  const SG = FUND.cot && FUND.cot.signal;
+  $('title').textContent = 'Kakao po ' + nf.format(last.c) + ' USD/t – ' + (SG && SG.next ? 'sygnał modelu: ' + SG.next.label : dir);
+  renderSignal(SG);
+  $('meta').textContent = 'Kakao · ICE US (CC=F) · USD za tonę · ' + note;
+  const k = [
+    ['Ostatni kurs', nf.format(last.c), pf.format(ch) + '% od ' + fmtD(prev.d, false) + (gap ? ' (po rolowaniu)' : '')],
+    ['Prognoza: 3 sesje (' + fmtD(f3.d, false) + ')', nf.format(f3.p), '80%: ' + nf.format(f3.lo) + '–' + nf.format(f3.hi), 1],
+    ['Prognoza: 7 sesji (' + fmtD(f7.d, false) + ')', nf.format(f7.p), '80%: ' + nf.format(f7.lo) + '–' + nf.format(f7.hi), 1],
+    ['Fundusze (CFTC)', pf.format(FUND.cot.last[1]) + '%', 'netto, % otwartych kontraktów'],
+    ['Zmienność 20 sesji', pc.format(A.vol20), 'roczna; średnio w roku ' + pc.format(A.vol250)]];
+  $('kpis').innerHTML = k.map(x => `<div class="kpi${x[3] ? ' acc' : ''}"><span class="lab">${esc(x[0])}</span><b>${esc(x[1])}</b><span>${esc(x[2])}</span></div>`).join('');
+
+  $('fct').innerHTML = '<thead><tr><th>Sesja</th><th>Data</th><th>Prognoza</th><th>Zmiana</th><th>Przedział 80%</th><th>Przedział 95%</th></tr></thead><tbody>' +
+    A.fc.map(f => `<tr class="${f.h === 3 || f.h === 7 ? 'hl' : ''}"><td>+${f.h}</td><td>${fmtD(f.d)}</td><td>${nf.format(f.p)}</td><td>${pf.format((f.p / last.c - 1) * 100)}%</td><td>${nf.format(f.lo)}–${nf.format(f.hi)}</td><td>${nf.format(f.lo95)}–${nf.format(f.hi95)}</td></tr>`).join('') + '</tbody>';
+
+  const s20 = A.sma20[t], s50 = A.sma50[t], s200 = A.sma200[t], rs = A.rsi[t];
+  const sg = [
+    ['Krótki trend', last.c > s20 ? '▲ kurs powyżej średniej 20 sesji (' + nf.format(s20) + ')' : '▼ kurs poniżej średniej 20 sesji (' + nf.format(s20) + ')'],
+    ['Średni trend', s20 > s50 ? '▲ średnia 20 powyżej średniej 50 (' + nf.format(s50) + ')' : '▼ średnia 20 poniżej średniej 50 (' + nf.format(s50) + ')'],
+    ['Długi trend', s200 == null ? 'za mało danych' : last.c > s200 ? '▲ kurs powyżej średniej 200 sesji (' + nf.format(s200) + ')' : '▼ kurs poniżej średniej 200 sesji (' + nf.format(s200) + ')'],
+    ['Momentum', 'RSI ' + nf.format(rs) + (rs > 70 ? ' – wykupienie' : rs < 30 ? ' – wyprzedanie' : ' – neutralnie')],
+    ['Zmienność', A.vol20 < A.vol250 ? 'niższa niż średnia roczna' : 'wyższa niż średnia roczna']];
+  $('sig').innerHTML = sg.map(x => `<dt>${esc(x[0])}</dt><dd>${esc(x[1])}</dd>`).join('');
+
+  const pp = v => new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 1, minimumFractionDigits: 1 }).format(v * 100) + '%';
+  const b1 = FUND.cot.bt['1'], b2 = FUND.cot.bt['2'];
+  $('bt').innerHTML = '<table><thead><tr><th>Test ' + FUND.cot.period + '</th><th>1 tydzień</th><th>2 tygodnie</th></tr></thead><tbody>' + [
+    ['Średni błąd modelu', pp(b1.maeM), pp(b2.maeM)],
+    ['Średni błąd „bez zmian”', pp(b1.maeN), pp(b2.maeN)],
+    ['Trafność kierunku', pc.format(b1.hit), pc.format(b2.hit)],
+    ['Okresy zakończone wzrostem', pc.format(b1.up), pc.format(b2.up)],
+    ['Liczba prognoz', b1.n, b2.n]].map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('') + '</tbody></table>' +
+    `<p class="note" style="margin-bottom:0">Pokrycie przedziału 80% w teście dziennym (250 prognoz): ${pc.format(A.bt[3].cov80)} dla 3 sesji, ${pc.format(A.bt[7].cov80)} dla 7 sesji.</p>`;
+  renderFund();
+  const h = rows.slice(-60).reverse();
+  $('hist').innerHTML = '<thead><tr><th>Data</th><th>Zamknięcie</th><th>Zmiana</th><th>Średnia 20</th><th>RSI</th></tr></thead><tbody>' + h.map(e => {
+    const i = rows.indexOf(e), r = A.r[i];
+    return `<tr><td>${fmtD(e.d)}</td><td>${nf.format(e.c)}</td><td>${r == null ? '–' : pf.format((Math.exp(r) - 1) * 100) + '%'}</td><td>${A.sma20[i] == null ? '–' : nf.format(A.sma20[i])}</td><td>${A.rsi[i] == null ? '–' : nf.format(A.rsi[i])}</td></tr>`;
+  }).join('') + '</tbody>';
+  draw(); drawRsi();
+}
+
+// ---------- wykres główny ----------
+const svg = $('c1'), tip = $('t1');
+let geo = null;
+function seg(pts, X, Y, gaps) { // ścieżka z przerwami w miejscach rolowania; gaps=true zwraca łączniki przerw
+  let d = '', gd = '', p = null;
+  for (const e of pts) { if (e.v == null) { p = null; continue; }
+    const xy = X(e.d).toFixed(1) + ' ' + Y(e.v).toFixed(1);
+    if (p && e.d - p.d > M.GAP) gd += 'M' + X(p.d).toFixed(1) + ' ' + Y(p.v).toFixed(1) + 'L' + xy;
+    d += (p && e.d - p.d <= M.GAP ? 'L' : 'M') + xy; p = e; }
+  return gaps ? gd : d;
+}
+function draw() {
+  const W = svg.clientWidth, H = svg.clientHeight; if (!W || !A) return;
+  const sm = W < 520, pl = sm ? 44 : 56, pr = 12, pt = 12, pb = 28;
+  const i0 = range ? Math.max(0, rows.length - range) : 0, vis = rows.slice(i0);
+  const fc = A.fc, d0 = vis[0].d, d1 = fc[fc.length - 1].d;
+  let lo = Infinity, hi = -Infinity;
+  vis.forEach(e => { lo = Math.min(lo, e.c); hi = Math.max(hi, e.c); });
+  fc.forEach(f => { lo = Math.min(lo, f.lo); hi = Math.max(hi, f.hi); });
+  const padv = (hi - lo) * 0.06; lo -= padv; hi += padv;
+  const dl = rows[rows.length - 1].d, xs = pl + (W - pl - pr) * (sm ? 0.80 : 0.86);
+  const X = d => d <= dl ? pl + (d - d0) / Math.max(1, dl - d0) * (xs - pl) : xs + (d - dl) / (d1 - dl) * (W - pr - xs), Y = v => pt + (hi - v) / (hi - lo) * (H - pt - pb);
+  const step = Math.pow(10, Math.floor(Math.log10((hi - lo) / 4))); const nice = [1, 2, 2.5, 5, 10].map(m => m * step).find(s => (hi - lo) / s <= 6);
+  let g = '';
+  for (let v = Math.ceil(lo / nice) * nice; v <= hi; v += nice) g += `<line x1="${pl}" x2="${W - pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${pl - 8}" y="${Y(v) + 4}" text-anchor="end" font-size="12" fill="var(--mute)">${nf.format(v)}</text>`;
+  const span = d1 - d0, mstep = span > 900 ? 6 : span > 400 ? 3 : span > 150 ? (sm ? 2 : 1) : 1;
+  const mn = ['sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis', 'gru'];
+  const s0 = new Date(d0 * M.DAY); let m = new Date(Date.UTC(s0.getUTCFullYear(), s0.getUTCMonth() + 1, 1));
+  while (m.getTime() / M.DAY <= dl) {
+    if (m.getUTCMonth() % mstep === 0) { const x = X(m.getTime() / M.DAY); g += `<line x1="${x}" x2="${x}" y1="${H - pb}" y2="${H - pb + 4}" stroke="var(--mute)"/><text x="${x}" y="${H - 8}" text-anchor="middle" font-size="12" fill="var(--mute)">${mn[m.getUTCMonth()]}${m.getUTCMonth() === 0 || sm ? '' : ''}${m.getUTCMonth() === 0 ? ' ' + m.getUTCFullYear() : ''}</text>`; }
+    m = new Date(Date.UTC(m.getUTCFullYear(), m.getUTCMonth() + 1, 1));
+  }
+  const last = rows[rows.length - 1], f0 = [{ d: last.d, lo: last.c, hi: last.c, lo95: last.c, hi95: last.c, p: last.c }, ...fc];
+  const band = (a, b) => 'M' + f0.map(f => X(f.d).toFixed(1) + ' ' + Y(f[a]).toFixed(1)).join('L') + 'L' + f0.slice().reverse().map(f => X(f.d).toFixed(1) + ' ' + Y(f[b]).toFixed(1)).join('L') + 'Z';
+  g += `<rect x="${xs}" y="${pt}" width="${W - pr - xs}" height="${H - pt - pb}" fill="var(--card)"/><text x="${(xs + W - pr) / 2}" y="${H - 8}" text-anchor="middle" font-size="12" fill="var(--mute)">prognoza</text>`;
+  const SGh = FUND && FUND.cot && FUND.cot.signal;
+  if (SGh) {
+    const held = SGh.hist.map(([w, p], i, a) => [w * 7 + 1, (i + 1 < a.length ? a[i + 1][0] : w + 1) * 7 + 1, p]); // od piątku tygodnia w do piątku kolejnego wpisu (pozycja trzymana także w tygodniach rolowania)
+    if (SGh.current) { const f = Math.round(Date.parse(SGh.current.from + 'T00:00:00Z') / M.DAY); if (held.length) held[held.length - 1][1] = Math.min(held[held.length - 1][1], f); held.push([f, f + 7, SGh.current.pos]); }
+    for (const [a, b, p] of held) { if (!p || b < d0 || a > dl) continue; const x1 = X(Math.max(a, d0)), x2 = X(Math.min(b, dl));
+      g += `<rect x="${x1.toFixed(1)}" y="${pt}" width="${Math.max(0, x2 - x1).toFixed(1)}" height="${H - pt - pb}" fill="var(${p > 0 ? '--lbuy' : '--lsell'})"/>`; }
+  }
+  g += `<path d="${band('hi95', 'lo95')}" fill="var(--accw2)"/><path d="${band('hi', 'lo')}" fill="var(--accw)"/>`;
+  g += `<path d="${seg(vis.map((e, k) => ({ d: e.d, v: A.sma50[i0 + k] })), X, Y)}" fill="none" stroke="var(--s3)" stroke-width="1.5" stroke-dasharray="5 4"/>`;
+  g += `<path d="${seg(vis.map((e, k) => ({ d: e.d, v: A.sma20[i0 + k] })), X, Y)}" fill="none" stroke="var(--s2)" stroke-width="1.5"/>`;
+  g += `<path d="${seg(vis.map(e => ({ d: e.d, v: e.c })), X, Y, true)}" fill="none" stroke="var(--s1)" stroke-width="1" stroke-dasharray="2 4" opacity=".7"/>`;
+  g += `<path d="${seg(vis.map(e => ({ d: e.d, v: e.c })), X, Y)}" fill="none" stroke="var(--s1)" stroke-width="2" stroke-linejoin="round"/>`;
+  g += `<path d="M${f0.map(f => X(f.d).toFixed(1) + ' ' + Y(f.p).toFixed(1)).join('L')}" fill="none" stroke="var(--acc)" stroke-width="2" stroke-dasharray="4 3"/>`;
+  g += `<circle cx="${X(last.d)}" cy="${Y(last.c)}" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"/>`;
+  g += `<g id="hov"></g><rect x="${pl}" y="${pt}" width="${W - pl - pr}" height="${H - pt - pb}" fill="transparent" id="hit"/>`;
+  svg.innerHTML = g;
+  geo = { X, Y, pts: [...vis.map((e, k) => ({ d: e.d, c: e.c, i: i0 + k })), ...fc.map(f => ({ d: f.d, f }))], pt, H, pb };
+}
+function hover(ev) {
+  if (!geo) return; const b = svg.getBoundingClientRect(), x = ev.clientX - b.left;
+  let best = null, bd = Infinity; for (const p of geo.pts) { const dd = Math.abs(geo.X(p.d) - x); if (dd < bd) { bd = dd; best = p; } }
+  if (!best) return; const px = geo.X(best.d);
+  let html, y;
+  if (best.f) { const f = best.f; y = geo.Y(f.p);
+    html = `<div>${fmtD(f.d)} · prognoza +${f.h} ses.</div><div><span class="k" style="border-color:var(--acc)"></span><b>${nf.format(f.p)}</b> USD/t</div><div>80%: ${nf.format(f.lo)}–${nf.format(f.hi)}</div><div>95%: ${nf.format(f.lo95)}–${nf.format(f.hi95)}</div>`;
+  } else { const i = best.i; y = geo.Y(best.c);
+    html = `<div>${fmtD(best.d)}</div><div><span class="k" style="border-color:var(--s1)"></span><b>${nf.format(best.c)}</b> zamknięcie</div>` +
+      (A.sma20[i] != null ? `<div><span class="k" style="border-color:var(--s2)"></span><b>${nf.format(A.sma20[i])}</b> średnia 20</div>` : '') +
+      (A.sma50[i] != null ? `<div><span class="k" style="border-color:var(--s3)"></span><b>${nf.format(A.sma50[i])}</b> średnia 50</div>` : '');
+  }
+  svg.querySelector('#hov').innerHTML = `<line x1="${px}" x2="${px}" y1="${geo.pt}" y2="${geo.H - geo.pb}" stroke="var(--mute)" stroke-width="1"/><circle cx="${px}" cy="${y}" r="5" fill="${best.f ? 'var(--acc)' : 'var(--s1)'}" stroke="var(--bg)" stroke-width="2"/>`;
+  tip.innerHTML = html; tip.style.display = 'block';
+  const tw = tip.offsetWidth; tip.style.left = (px + 14 + tw > b.width ? px - tw - 14 : px + 14) + 'px'; tip.style.top = Math.max(4, y - 40) + 'px';
+}
+svg.addEventListener('pointermove', hover);
+svg.addEventListener('pointerleave', () => { tip.style.display = 'none'; const h = svg.querySelector('#hov'); if (h) h.innerHTML = ''; });
+const ro1 = new ResizeObserver(() => { draw(); drawRsi(); }); ro1.observe(svg);
+
+// ---------- RSI ----------
+const svg2 = $('c2'), tip2 = $('t2'); let geo2 = null;
+function drawRsi() {
+  const W = svg2.clientWidth, H = svg2.clientHeight; if (!W || !A) return;
+  const pl = W < 520 ? 44 : 56, pr = 12, pt = 8, pb = 8, i0 = range ? Math.max(0, rows.length - range) : 0, vis = rows.slice(i0);
+  const d0 = vis[0].d, d1 = vis[vis.length - 1].d;
+  const X = d => pl + (d - d0) / Math.max(1, d1 - d0) * (W - pl - pr), Y = v => pt + (100 - v) / 100 * (H - pt - pb);
+  let g = `<rect x="${pl}" y="${Y(70)}" width="${W - pl - pr}" height="${Y(30) - Y(70)}" fill="var(--card)"/>`;
+  [30, 50, 70].forEach(v => g += `<line x1="${pl}" x2="${W - pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${pl - 8}" y="${Y(v) + 4}" text-anchor="end" font-size="12" fill="var(--mute)">${v}</text>`);
+  g += `<path d="${seg(vis.map((e, k) => ({ d: e.d, v: A.rsi[i0 + k] })), X, Y)}" fill="none" stroke="var(--s1)" stroke-width="2"/><g id="hov2"></g>`;
+  svg2.innerHTML = g; geo2 = { X, Y, vis, i0, pt, H, pb };
+}
+svg2.addEventListener('pointermove', ev => {
+  if (!geo2) return; const b = svg2.getBoundingClientRect(), x = ev.clientX - b.left;
+  let bi = 0, bd = Infinity; geo2.vis.forEach((e, k) => { const dd = Math.abs(geo2.X(e.d) - x); if (dd < bd) { bd = dd; bi = k; } });
+  const e = geo2.vis[bi], v = A.rsi[geo2.i0 + bi]; if (v == null) return;
+  const px = geo2.X(e.d), py = geo2.Y(v);
+  svg2.querySelector('#hov2').innerHTML = `<line x1="${px}" x2="${px}" y1="${geo2.pt}" y2="${geo2.H - geo2.pb}" stroke="var(--mute)"/><circle cx="${px}" cy="${py}" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"/>`;
+  tip2.innerHTML = `<div>${fmtD(e.d)}</div><b>RSI ${nf.format(v)}</b>`; tip2.style.display = 'block';
+  const tw = tip2.offsetWidth; tip2.style.left = (px + 12 + tw > b.width ? px - tw - 12 : px + 12) + 'px'; tip2.style.top = '4px';
+});
+svg2.addEventListener('pointerleave', () => { tip2.style.display = 'none'; const h = svg2.querySelector('#hov2'); if (h) h.innerHTML = ''; });
+
+
+// ---------- sygnały ----------
+const cls = l => l === 'KUP' ? 'buy' : l === 'SPRZEDAJ' ? 'sell' : '';
+const dPL = s => s.split('-').reverse().join('.');
+const pct1 = v => new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 1, minimumFractionDigits: 1, signDisplay: 'exceptZero' }).format(v * 100) + '%';
+const pct2 = v => new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 2, minimumFractionDigits: 2, signDisplay: 'exceptZero' }).format(v * 100) + '%';
+function renderSignal(SG) {
+  if (!SG || !SG.next) { $('sbox').innerHTML = '<p>Sygnał modelu niedostępny – brak danych CFTC.</p>'; return; }
+  const n = SG.next, c = SG.current, thr = SG.thr;
+  const why = n.pos ? `Odczyt modelu ${pct2(n.p)} na tydzień przekracza próg ±${pct2(thr).replace('+', '')}.` : `Odczyt modelu ${pct2(n.p)} na tydzień mieści się w progu ±${pct2(thr).replace('+', '')} – bez pozycji.`;
+  $('sbox').innerHTML = `<span class="pill ${cls(n.label)}">${esc(n.label)}</span><p>Sygnał na tydzień od zamknięcia sesji ${esc(dPL(n.from))}. ${esc(why)}${c ? ` Obecnie: ${esc(c.label)} (od ${esc(dPL(c.from))}).` : ''}<br><small>Wynik modelu statystycznego, nie rekomendacja inwestycyjna.</small></p>`;
+  const S = SG.stats;
+  $('sstat').innerHTML = [[pct1(S.ann), 'średnio rocznie (kup i trzymaj: ' + pct1(S.annBH) + ')'], [pct1(S.mdd), 'największe obsunięcie'], [pc.format(S.hit), 'trafnych tygodni w pozycji'], [pc.format(S.inMarket), 'czasu w pozycji'], [String(S.trades), 'zmian pozycji w ' + S.from.slice(0, 4) + '–' + S.to.slice(0, 4)]]
+    .map(([b, s]) => `<div><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('');
+  const ys = Object.entries(S.years), mx = Math.max(...ys.map(([, v]) => Math.abs(v)), 0.01);
+  $('syears').innerHTML = ys.map(([y, v]) => { const w = Math.abs(v) / mx * 50; return `<div class="yr"><span>${esc(y)}</span><span class="tr"><i style="${v >= 0 ? 'left:50%' : 'right:50%'};width:${w.toFixed(1)}%;background:${v >= 0 ? '#2b8a3e' : '#c92a2a'}"></i></span><span>${esc(pct1(v))}</span></div>`; }).join('');
+  const ch = []; SG.hist.forEach((h, i, a) => { if (i && h[1] !== a[i - 1][1]) ch.push(h); });
+  const lab = p => p > 0 ? 'KUP' : p < 0 ? 'SPRZEDAJ' : 'CZEKAJ';
+  const items = ch.slice(-7).map(([w, p]) => [dPL(new Date((w * 7 + 1) * M.DAY).toISOString().slice(0, 10)), lab(p), 'test']);
+  if (c) items.push([dPL(c.from), c.label, 'obecnie']); items.push([dPL(n.from), n.label, 'od najbliższego zamknięcia']);
+  $('schg').innerHTML = items.reverse().map(([d, l, k]) => `<li><span>${esc(d)} <small class="note">${esc(k === 'test' ? '' : '· ' + k)}</small></span><span class="tag ${cls(l)}">${esc(l)}</span></li>`).join('');
+  drawCurve();
+}
+const svg5 = $('c5'), tip5 = $('t5'); let g5 = null;
+function drawCurve() {
+  const W = svg5.clientWidth, H = svg5.clientHeight; const SG = FUND && FUND.cot && FUND.cot.signal; if (!W || !SG) return;
+  const c = SG.curve, pl = 40, pr = 8, pt = 8, pb = 22, lo = Math.min(...c.map(e => e[1]), 1) * 0.95, hi = Math.max(...c.map(e => e[1])) * 1.05;
+  const X = w => pl + (w - c[0][0]) / (c[c.length - 1][0] - c[0][0]) * (W - pl - pr), Y = v => pt + (hi - v) / (hi - lo) * (H - pt - pb);
+  let g = '';
+  const st = hi - lo > 2 ? 1 : 0.5; for (let v = Math.ceil(lo / st) * st; v <= hi; v += st) g += `<line x1="${pl}" x2="${W - pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="${v === 1 ? 'var(--mute)' : 'var(--line)'}"/><text x="${pl - 6}" y="${Y(v) + 4}" text-anchor="end" font-size="12" fill="var(--mute)">${String(v).replace('.', ',')}</text>`;
+  let yr = +SG.stats.from.slice(0, 4) + 1; const step = W < 520 ? 2 : 1;
+  while (yr <= +SG.stats.to.slice(0, 4)) { const x = X((Date.UTC(yr, 0, 1) / M.DAY + 3) / 7); if ((yr - 1) % step === 0) g += `<text x="${x}" y="${H - 6}" text-anchor="middle" font-size="12" fill="var(--mute)">${yr}</text>`; yr++; }
+  g += `<path d="M${c.map(e => X(e[0]).toFixed(1) + ' ' + Y(e[1]).toFixed(1)).join('L')}" fill="none" stroke="var(--s1)" stroke-width="2"/><g id="hov5"></g>`;
+  svg5.innerHTML = g; g5 = { X, Y, c, pt, H, pb };
+}
+svg5.addEventListener('pointermove', ev => { if (!g5) return; const b = svg5.getBoundingClientRect(), x = ev.clientX - b.left;
+  let e = g5.c[0], bd = Infinity; for (const k of g5.c) { const dd = Math.abs(g5.X(k[0]) - x); if (dd < bd) { bd = dd; e = k; } }
+  const px = g5.X(e[0]), py = g5.Y(e[1]);
+  svg5.querySelector('#hov5').innerHTML = `<line x1="${px}" x2="${px}" y1="${g5.pt}" y2="${g5.H - g5.pb}" stroke="var(--mute)"/><circle cx="${px}" cy="${py}" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"/>`;
+  tip5.innerHTML = `<div>${fmtD(e[0] * 7 + 1)}</div><b>${new Intl.NumberFormat('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(e[1])}</b> USD`; tip5.style.display = 'block';
+  const tw = tip5.offsetWidth; tip5.style.left = (px + 12 + tw > b.width ? px - tw - 12 : px + 12) + 'px'; tip5.style.top = '4px'; });
+svg5.addEventListener('pointerleave', () => { tip5.style.display = 'none'; const h = svg5.querySelector('#hov5'); if (h) h.innerHTML = ''; });
+new ResizeObserver(() => drawCurve()).observe(svg5);
+
+// ---------- powiadomienia push ----------
+const b64u = s => { const p = '='.repeat((4 - s.length % 4) % 4), r = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from([...r].map(c => c.charCodeAt(0))); };
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+async function renderPush(msg) {
+  const box = $('push');
+  const ok = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  if (!ok || !standalone()) {
+    box.innerHTML = `<p style="margin-top:0">Powiadomienia działają, gdy aplikacja jest dodana do ekranu początkowego iPhone'a (iOS 16.4 lub nowszy): w Safari stuknij <b>Udostępnij</b> → <b>Do ekranu początkowego</b>, a potem otwórz aplikację z ikony i wróć do tej sekcji.</p>`;
+    return;
+  }
+  const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    box.innerHTML = `<p style="margin-top:0">Dostaniesz powiadomienie tylko wtedy, gdy model zmieni sygnał (np. z CZEKAJ na KUP).</p><button id="pon" type="button">Włącz powiadomienia</button><p class="note" id="pmsg">${esc(msg || '')}</p>`;
+    $('pon').addEventListener('click', async () => {
+      try {
+        const perm = await Notification.requestPermission();
+        if (perm !== 'granted') { renderPush('Brak zgody na powiadomienia – możesz ją włączyć w Ustawieniach iPhone\'a → Powiadomienia → Kakao.'); return; }
+        await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(VAPID_PUBLIC) });
+        renderPush();
+      } catch (e) { renderPush('Nie udało się włączyć powiadomień: ' + e.message); }
+    });
+    return;
+  }
+  const json = JSON.stringify(sub);
+  box.innerHTML = `<p style="margin-top:0"><b>Powiadomienia są włączone na tym telefonie.</b> Ostatni krok (jednorazowo): skopiuj poniższy tekst i zapisz go w GitHubie jako sekret o nazwie <b>PUSH_SUBSCRIPTION</b> (repozytorium → Settings → Secrets and variables → Actions → New repository secret).</p>
+   <textarea id="psub" readonly></textarea><div class="bar" style="margin-top:8px"><button id="pcopy" type="button">Kopiuj</button><button id="poff" type="button">Wyłącz powiadomienia</button></div><p class="note" id="pmsg">${esc(msg || '')}</p>`;
+  $('psub').value = json;
+  $('pcopy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(json); $('pmsg').textContent = 'Skopiowano.'; } catch (e) { $('psub').select(); $('pmsg').textContent = 'Zaznaczono tekst – skopiuj go ręcznie.'; } });
+  $('poff').addEventListener('click', async () => { await sub.unsubscribe(); renderPush('Powiadomienia wyłączone. Usuń też sekret PUSH_SUBSCRIPTION w GitHubie.'); });
+}
+renderPush();
+
+// ---------- fundamenty ----------
+const wkD = w => w * 7 - 3;
+const W0d = s => s + 'T00:00:00Z'; // tydzień -> poniedziałek (dni od 1970-01-01)
+function renderFund() {
+  const C = FUND.cot, x = C.x, sgn = v => (v > 0 ? '+' : '') ;
+  $('fasof').textContent = 'Stan na ' + FUND.asof + '. Ostatni raport CFTC z ' + fmtD(wkD(C.last[0]) + 1) + '; pogoda: 30 dni wstecz i prognoza do ' + fmtD(Math.round(Date.parse(W0d(FUND.wx.daily[FUND.wx.daily.length - 1][0])) / M.DAY)) + '.';
+  const p1 = C.pred1 * 100, p2 = C.pred2 * 100, pp1 = new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 1, minimumFractionDigits: 1, signDisplay: 'exceptZero' });
+  $('cotk').innerHTML = `<div class="big">${esc(pp1.format(C.last[1]))}%</div><p style="margin:4px 0 8px">Fundusze ${C.last[1] < 0 ? 'utrzymują przewagę pozycji na spadek' : 'utrzymują przewagę pozycji na wzrost'}; zmiana w 4 tygodnie: ${esc(pp1.format(x[1]))} pkt, poziom ${x[2] < -1 ? 'wyraźnie niższy' : x[2] > 1 ? 'wyraźnie wyższy' : 'zbliżony'} niż średnia z 3 lat. Sygnał modelu: <b>${esc(pp1.format(p1))}%</b> w tydzień, <b>${esc(pp1.format(p2))}%</b> w 2 tygodnie.</p>`;
+  const W = FUND.wx, row = (lab, a, n) => { const mx = Math.max(a, n) * 1.15 || 1, d = Math.round((a / n - 1) * 100);
+    return `<div class="hb"><span>${lab}</span><span class="tr"><i style="width:${(a / mx * 100).toFixed(1)}%"></i><b style="left:${(n / mx * 100).toFixed(1)}%"></b></span><span>${a} mm <small>(${d > 0 ? '+' : ''}${d}%)</small></span></div>`; };
+  $('wxk').innerHTML = `<p class="note" style="margin:0">Słupek – opady, kreska – norma dla tego okresu.</p>
+   <div style="font-size:14px;font-weight:600;margin-top:6px">Ostatnie 30 dni</div>${row('Wyb. Kości Sł.', ...W.past30.ci)}${row('Ghana', ...W.past30.gh)}
+   <div style="font-size:14px;font-weight:600;margin-top:6px">Prognoza na 14 dni</div>${row('Wyb. Kości Sł.', ...W.next14.ci)}${row('Ghana', ...W.next14.gh)}`;
+  const D = FUND.dxy, pr = v => pp1.format(v * 100) + '%';
+  $('dxk').innerHTML = `<div class="big">${esc(new Intl.NumberFormat('pl-PL', { minimumFractionDigits: 2 }).format(D.last))}</div><p style="margin:4px 0 0">${esc(pr(D.ch1))} w tydzień, ${esc(pr(D.ch4))} w 4 tygodnie.</p>`;
+  drawCot(); drawWx();
+}
+const svg3 = $('c3'), tip3 = $('t3'); let g3 = null;
+function drawCot() {
+  const W = svg3.clientWidth, H = svg3.clientHeight; if (!W || !FUND || !FUND.cot) return;
+  const h = FUND.cot.hist, pl = 40, pr = 8, pt = 8, pb = 22;
+  const lo = Math.min(...h.map(e => e[1]), 0) - 2, hi = Math.max(...h.map(e => e[1]), 0) + 2, d0 = h[0][0], d1 = h[h.length - 1][0];
+  const X = w => pl + (w - d0) / (d1 - d0) * (W - pl - pr), Y = v => pt + (hi - v) / (hi - lo) * (H - pt - pb);
+  let g = '';
+  for (const v of [-20, -10, 0, 10, 20, 30, 40]) if (v >= lo && v <= hi) g += `<line x1="${pl}" x2="${W - pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="${v ? 'var(--line)' : 'var(--mute)'}"/><text x="${pl - 6}" y="${Y(v) + 4}" text-anchor="end" font-size="12" fill="var(--mute)">${v}%</text>`;
+  let yr = new Date(wkD(d0) * M.DAY).getUTCFullYear() + 1;
+  while (Date.UTC(yr, 0, 1) / M.DAY <= wkD(d1)) { const x = X((Date.UTC(yr, 0, 1) / M.DAY + 3) / 7); g += `<text x="${x}" y="${H - 6}" text-anchor="middle" font-size="12" fill="var(--mute)">${yr}</text>`; yr++; }
+  g += `<path d="M${h.map(e => X(e[0]).toFixed(1) + ' ' + Y(e[1]).toFixed(1)).join('L')}" fill="none" stroke="var(--s1)" stroke-width="2"/><g id="hov3"></g>`;
+  svg3.innerHTML = g; g3 = { X, Y, h, pt, H, pb };
+}
+svg3.addEventListener('pointermove', ev => { if (!g3) return; const b = svg3.getBoundingClientRect(), x = ev.clientX - b.left;
+  let e = g3.h[0], bd = Infinity; for (const k of g3.h) { const dd = Math.abs(g3.X(k[0]) - x); if (dd < bd) { bd = dd; e = k; } }
+  const px = g3.X(e[0]), py = g3.Y(e[1]);
+  svg3.querySelector('#hov3').innerHTML = `<line x1="${px}" x2="${px}" y1="${g3.pt}" y2="${g3.H - g3.pb}" stroke="var(--mute)"/><circle cx="${px}" cy="${py}" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"/>`;
+  tip3.innerHTML = `<div>raport z ${fmtD(wkD(e[0]) + 1)}</div><b>${pf.format(e[1])}%</b> netto`; tip3.style.display = 'block';
+  const tw = tip3.offsetWidth; tip3.style.left = (px + 12 + tw > b.width ? px - tw - 12 : px + 12) + 'px'; tip3.style.top = '4px'; });
+svg3.addEventListener('pointerleave', () => { tip3.style.display = 'none'; const h = svg3.querySelector('#hov3'); if (h) h.innerHTML = ''; });
+const svg4 = $('c4'), tip4 = $('t4'); let g4 = null;
+function drawWx() {
+  const W = svg4.clientWidth, H = svg4.clientHeight; if (!W || !FUND || !FUND.wx) return;
+  const dd = FUND.wx.daily.map(([d, a, n]) => ({ d: Math.round(Date.parse(d + 'T00:00:00Z') / M.DAY), s: d, a: +a, n: +n }));
+  const today = Math.round(Date.parse(FUND.wx.today + 'T00:00:00Z') / M.DAY), pl = 34, pr = 8, pt = 8, pb = 22;
+  const hi = Math.max(...dd.map(e => Math.max(e.a, e.n))) * 1.1, bw = (W - pl - pr) / dd.length;
+  const X = i => pl + i * bw, Y = v => pt + (hi - v) / hi * (H - pt - pb);
+  let g = '';
+  for (const v of [0, 5, 10, 15]) if (v <= hi) g += `<line x1="${pl}" x2="${W - pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${pl - 6}" y="${Y(v) + 4}" text-anchor="end" font-size="12" fill="var(--mute)">${v}</text>`;
+  dd.forEach((e, i) => { const fut = e.d >= today; g += `<rect x="${(X(i) + 1).toFixed(1)}" y="${Y(e.a).toFixed(1)}" width="${Math.max(1, bw - 2).toFixed(1)}" height="${(Y(0) - Y(e.a)).toFixed(1)}" rx="1.5" fill="var(--s2)" opacity="${fut ? 0.45 : 1}"/>`; });
+  g += `<path d="M${dd.map((e, i) => (X(i) + bw / 2).toFixed(1) + ' ' + Y(e.n).toFixed(1)).join('L')}" fill="none" stroke="var(--ink)" stroke-width="1.5"/>`;
+  const ti = dd.findIndex(e => e.d === today);
+  g += `<line x1="${X(ti)}" x2="${X(ti)}" y1="${pt}" y2="${H - pb}" stroke="var(--mute)" stroke-dasharray="3 3"/><text x="${X(ti) + 4}" y="${pt + 10}" font-size="12" fill="var(--mute)">prognoza</text>`;
+  [0, ti, dd.length - 1].forEach((i, k) => g += `<text x="${X(i) + (k === 2 ? bw : 0)}" y="${H - 6}" text-anchor="${k === 0 ? 'start' : k === 2 ? 'end' : 'middle'}" font-size="12" fill="var(--mute)">${fmtD(dd[i].d, false)}</text>`);
+  g += '<g id="hov4"></g>'; svg4.innerHTML = g; g4 = { X, Y, dd, bw, pt, H, pb, today };
+}
+svg4.addEventListener('pointermove', ev => { if (!g4) return; const b = svg4.getBoundingClientRect(), x = ev.clientX - b.left;
+  const i = Math.max(0, Math.min(g4.dd.length - 1, Math.floor((x - g4.X(0)) / g4.bw))), e = g4.dd[i], px = g4.X(i) + g4.bw / 2;
+  svg4.querySelector('#hov4').innerHTML = `<line x1="${px}" x2="${px}" y1="${g4.pt}" y2="${g4.H - g4.pb}" stroke="var(--mute)"/>`;
+  tip4.innerHTML = `<div>${fmtD(e.d)}${e.d >= g4.today ? ' · prognoza' : ''}</div><b>${String(e.a).replace('.', ',')} mm</b> opady<br>${String(e.n).replace('.', ',')} mm norma`; tip4.style.display = 'block';
+  const tw = tip4.offsetWidth; tip4.style.left = (px + 12 + tw > b.width ? px - tw - 12 : px + 12) + 'px'; tip4.style.top = '4px'; });
+svg4.addEventListener('pointerleave', () => { tip4.style.display = 'none'; const h = svg4.querySelector('#hov4'); if (h) h.innerHTML = ''; });
+const ro2 = new ResizeObserver(() => { drawCot(); drawWx(); }); ro2.observe(svg3); ro2.observe(svg4);
+
+document.querySelectorAll('[data-r]').forEach(x => x.setAttribute('aria-pressed', +x.dataset.r === range));
+document.querySelectorAll('[data-r]').forEach(bn => bn.addEventListener('click', () => {
+  range = +bn.dataset.r; try { localStorage.setItem('kakao-range', range); } catch (e) {} document.querySelectorAll('[data-r]').forEach(x => x.setAttribute('aria-pressed', x === bn)); draw(); drawRsi();
+}));
+
+// ---------- dane ----------
+const fmtT = isoS => { const d = new Date(isoS); return d.toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Warsaw' }); };
+async function loadData(force) {
+  document.body.classList.add('loading'); $('upd').textContent = 'Wczytywanie danych…';
+  try {
+    const r = await fetch('data/data.json' + (force ? '?t=' + Date.now() : ''), { cache: force ? 'reload' : 'no-cache' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const J = await r.json();
+    rows = J.price.rows.map(([d, c]) => ({ d, c }));
+    FUND = { asof: fmtT(J.updated).slice(0, 10), cot: J.cot, dxy: J.dxy, wx: J.wx, fresh: J.fresh || {} };
+    note = 'notowania do ' + fmtT(J.price.asOf);
+    render();
+    const stale = Object.entries(FUND.fresh).filter(([, v]) => !v).map(([k]) => ({ price: 'notowania', cot: 'CFTC', dxy: 'dolar', wx: 'pogoda' }[k]));
+    $('upd').textContent = 'Aktualizacja: ' + fmtT(J.updated) + (stale.length ? ' · z poprzedniej aktualizacji: ' + stale.join(', ') : '') + (navigator.onLine === false ? ' · tryb offline' : '');
+  } catch (e) {
+    $('upd').textContent = 'Nie udało się wczytać danych (' + e.message + '). Sprawdź połączenie i spróbuj ponownie.';
+  } finally { document.body.classList.remove('loading'); }
+}
+$('refresh').addEventListener('click', () => loadData(true));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && rows) loadData(false); });
+loadData(false);
+
+}
