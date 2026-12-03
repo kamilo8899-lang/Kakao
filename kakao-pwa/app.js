@@ -314,10 +314,13 @@ function renderSignal(SG) {
     $('sbox').innerHTML = `<span class="pill">BRAK</span><p>Sygnały KUP/SPRZEDAJ są wyłączone dla tego instrumentu: w teście ${esc(S.from.slice(0, 4))}–${esc(S.to.slice(0, 4))} model pozycji funduszy nie dawał wiarygodnej przewagi (średnio ${esc(pct1(S.ann))} rocznie wobec ${esc(pct1(S.annBH))} przy kupnie i trzymaniu, największy spadek ${esc(pct1(S.mdd))}, trafność ${esc(pc.format(S.hit))}). Aplikacja pokazuje notowania i zakres prognozy.<br><small>Wynik modelu statystycznego, nie rekomendacja inwestycyjna.</small></p>`; return; }
   if (!SG || !SG.next) { $('sbox').innerHTML = '<p>Sygnał modelu niedostępny – brak danych CFTC.</p>'; return; }
   const n = SG.next, c = SG.current, thr = SG.thr;
-  const why = n.prob != null
+  const why = n.why || (n.prob != null
     ? `Prawdopodobieństwo wzrostu w tygodniu: ${pc.format(n.prob)}. Sygnał KUP powstaje powyżej ${pc.format(0.5 + thr)}, SPRZEDAJ poniżej ${pc.format(0.5 - thr)}.`
-    : (n.pos ? `Odczyt modelu ${pct2(n.p)} na tydzień przekracza próg ±${pct2(thr).replace('+', '')}.` : `Odczyt modelu ${pct2(n.p)} na tydzień mieści się w progu ±${pct2(thr).replace('+', '')} – bez pozycji.`);
+    : (n.pos ? `Odczyt modelu ${pct2(n.p)} na tydzień przekracza próg ±${pct2(thr).replace('+', '')}.` : `Odczyt modelu ${pct2(n.p)} na tydzień mieści się w progu ±${pct2(thr).replace('+', '')} – bez pozycji.`));
   $('sbox').innerHTML = `<span class="pill ${cls(n.label)}">${esc(n.label)}</span><p>Sygnał na tydzień od zamknięcia sesji ${esc(dPL(n.from))}. ${esc(why)}${c ? ` Obecnie: ${esc(c.label)} (od ${esc(dPL(c.from))}).` : ''}<br><small>Wynik modelu statystycznego, nie rekomendacja inwestycyjna.</small></p>`;
+  if (SG.check) { const k = SG.check, y4 = d => d.slice(0, 4);
+    $('sbox').querySelector('p').insertAdjacentHTML('beforeend', `<br><small>Sygnał eksperymentalny: wariant dobrany na latach ${y4(k.sel.from)}–${y4(k.sel.to)} (średnio ${esc(pct1(k.sel.ann))} rocznie), w niezależnym sprawdzeniu ${y4(k.hold.from)}–${y4(k.hold.to)}: ${esc(pct1(k.hold.ann))} rocznie (kup i trzymaj: ${esc(pct1(k.hold.annBH))}). Przewaga nie jest statystycznie potwierdzona.</small>`); }
+  if ($('sdesc')) $('sdesc').textContent = SG.desc || '';
   const S = SG.stats;
   $('sstat').innerHTML = [[pct1(S.ann), 'średnio rocznie (kup i trzymaj: ' + pct1(S.annBH) + ')'], [pct1(S.mdd), 'największe obsunięcie'], [pc.format(S.hit), 'trafnych tygodni w pozycji'], [pc.format(S.inMarket), 'czasu w pozycji'], [String(S.trades), 'zmian pozycji w ' + S.from.slice(0, 4) + '–' + S.to.slice(0, 4)]]
     .map(([b, s]) => `<div><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('');
