@@ -395,7 +395,27 @@ function renderFund() {
    <div style="font-size:14px;font-weight:600;margin-top:6px">Prognoza na 14 dni</div>${row('Wyb. Kości Sł.', ...W.next14.ci)}${row('Ghana', ...W.next14.gh)}`;
   const D = FUND.dxy, pr = v => pp1.format(v * 100) + '%';
   $('dxk').innerHTML = `<div class="big">${esc(new Intl.NumberFormat('pl-PL', { minimumFractionDigits: 2 }).format(D.last))}</div><p style="margin:4px 0 0">${esc(pr(D.ch1))} w tydzień, ${esc(pr(D.ch4))} w 4 tygodnie.</p>`;
-  drawCot(); drawWx();
+  drawCot(); drawWx(); renderFactors();
+}
+function renderFactors() {
+  const f = FUND.factors || {}, C = FUND.cot || {}, D = FUND.dxy, W = FUND.wx, p1 = v => pct1(v / 100), IN = 'w modelu', NO = 'sprawdzony – bez poprawy', NA = 'niesprawdzony – brak danych';
+  const pp = new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 2, minimumFractionDigits: 2, signDisplay: 'exceptZero' });
+  const onP = f.oni ? (f.oni.value >= 1.5 ? 'silne El Niño' : f.oni.value >= 0.5 ? 'El Niño' : f.oni.value <= -1.5 ? 'silna La Niña' : f.oni.value <= -0.5 ? 'La Niña' : 'faza neutralna') : '';
+  const m = new Date().getMonth();
+  const rows = [
+    ['Pozycje funduszy (CFTC, managed money)', C.last ? `${p1(C.last[1])} otwartych kontraktów netto; zmiana 4 tyg. ${pct1(C.x[1] / 100).replace('%', ' pkt')}` : '–', IN, 'Jedyny czynnik, który poprawił sygnały w obu okresach.'],
+    ['Producenci i przetwórcy (CFTC)', f.pm ? `${p1(f.pm.last)} netto (zabezpieczenia sprzedaży); zmiana 4 tyg. ${pct1(f.pm.ch4 / 100).replace('%', ' pkt')}` : '–', NO, 'Gorsze wyniki w obu okresach.'],
+    ['Dealerzy swap (CFTC)', f.sw ? `${p1(f.sw.last)} netto; zmiana 4 tyg. ${pct1(f.sw.ch4 / 100).replace('%', ' pkt')}` : '–', NO, 'Niższa trafność, duże obsunięcia w 2024–2026.'],
+    ['Otwarte kontrakty', f.oi ? `${nf.format(f.oi.last)} kontraktów; ${pct1(f.oi.ch4)} w 4 tyg.` : '–', NO, 'Gorsze wyniki w 2024–2026.'],
+    ['El Niño / La Niña (indeks ONI)', f.oni ? `${pp.format(f.oni.value)} (${f.oni.season} ${f.oni.year}) – ${onP}` : '–', NO, 'Nie pomaga w horyzoncie tygodnia. El Niño bywa łączone z suchszą pogodą w Afryce Zachodniej i słabszymi zbiorami w kolejnych miesiącach.'],
+    ['Opady w regionach upraw', W ? `30 dni: Wyb. Kości Sł. ${W.past30.ci[0]} mm (norma ${W.past30.ci[1]}), Ghana ${W.past30.gh[0]} mm (norma ${W.past30.gh[1]})` : '–', NO, 'Rynek reaguje na prognozy pogody szybciej niż w ciągu tygodnia.'],
+    ['Dolar amerykański (DXY)', D ? `${new Intl.NumberFormat('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(D.last)}; ${pct1(D.ch4)} w 4 tyg.` : '–', NO, ''],
+    ['Funt (GBP/USD) – rynek londyński', f.gbp ? `${new Intl.NumberFormat('pl-PL', { minimumFractionDigits: 4 }).format(f.gbp.last)}; ${pct1(f.gbp.ch4)} w 4 tyg.` : '–', NO, 'Notowań kakao w Londynie nie ma w darmowych źródłach – sprawdzono tylko kurs funta.'],
+    ['Sezonowość i styczniowy przegląd indeksów', m === 11 || m === 0 ? 'Zbliża się / trwa okres przeglądu indeksów surowcowych (I połowa stycznia).' : 'Okres przeglądu indeksów: I połowa stycznia.', NO, 'W latach 2013–2026 tygodnie 1–21 stycznia: średnio −0,7% wobec +0,1% w pozostałych (różnica nieistotna statystycznie).'],
+    ['Wskaźniki techniczne (14, m.in. średnie, RSI, momentum)', 'zob. sygnały techniczne', NO, ''],
+    ['Dostawy do portów, zapasy ICE, prognozy zbiorów, przemiał, polityka krajów uprawy', '–', NA, 'Brak darmowych danych historycznych do testu.']];
+  $('ftab').innerHTML = '<thead><tr><th>Czynnik</th><th>Odczyt</th><th>Status</th><th>Uwagi</th></tr></thead><tbody>' + rows.map(r => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td><span class="tag ${r[2] === IN ? 'buy' : ''}" style="${r[2] === IN ? '' : 'background:var(--line);color:var(--ink)'}">${esc(r[2])}</span></td><td>${esc(r[3])}</td></tr>`).join('') + '</tbody>';
+  $('fnote').textContent = f.cftcDate ? `Dane CFTC z raportu ${dPL(f.cftcDate)}; ONI publikowany co miesiąc przez NOAA z opóźnieniem ok. 1–2 miesięcy.` : '';
 }
 const svg3 = $('c3'), tip3 = $('t3'); let g3 = null;
 function drawCot() {
@@ -455,7 +475,7 @@ async function loadData(force) {
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const J = await r.json();
     rows = J.price.rows.map(([d, c]) => ({ d, c }));
-    FUND = { asof: fmtT(J.updated).slice(0, 10), cot: J.cot, dxy: J.dxy, wx: J.wx, fresh: J.fresh || {}, journal: J.journal || [] };
+    FUND = { asof: fmtT(J.updated).slice(0, 10), cot: J.cot, dxy: J.dxy, wx: J.wx, fresh: J.fresh || {}, journal: J.journal || [], factors: J.factors || {} };
     note = 'notowania do ' + fmtT(J.price.asOf);
     render();
     const stale = Object.entries(FUND.fresh).filter(([, v]) => !v).map(([k]) => ({ price: 'notowania', cot: 'CFTC', dxy: 'dolar', wx: 'pogoda' }[k]));
