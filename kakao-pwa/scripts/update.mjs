@@ -189,12 +189,13 @@ export function journal(prevJ, sg, rows, today) {
 }
 
 // ---------- źródła ----------
-async function getPrices() {
-  const { meta, rows } = await yahoo('CC=F', dayOf(Date.parse('2010-01-01')));
+async function getPrices(sym = 'CC=F', dec = 0) {
+  const rnd = v => +v.toFixed(dec);
+  const { meta, rows } = await yahoo(sym, dayOf(Date.parse('2010-01-01')));
   const liquid = rows.filter(e => e.v >= MIN_VOL);
-  const weekly = new Map(); for (const e of liquid) weekly.set(weekOf(e.day), Math.round(e.c));
+  const weekly = new Map(); for (const e of liquid) weekly.set(weekOf(e.day), rnd(e.c));
   const from = dayOf(Date.parse('2023-01-01'));
-  return { daily: liquid.filter(e => e.day >= from).map(e => [e.day, Math.round(e.c)]), weekly, asOf: new Date(meta.regularMarketTime * 1000).toISOString() };
+  return { daily: liquid.filter(e => e.day >= from).map(e => [e.day, rnd(e.c)]), weekly, asOf: new Date(meta.regularMarketTime * 1000).toISOString() };
 }
 async function getDxy() {
   const { rows } = await yahoo('DX-Y.NYB', dayOf(Date.parse('2026-01-01')) - 400);
@@ -202,8 +203,8 @@ async function getDxy() {
   const v = [...weekly.values()], L = v.length;
   return { last: v[L - 1], ch1: v[L - 1] / v[L - 2] - 1, ch4: v[L - 1] / v[L - 5] - 1 };
 }
-async function getCot() {
-  const u = 'https://publicreporting.cftc.gov/resource/72hh-3qpy.json?$select=report_date_as_yyyy_mm_dd,m_money_positions_long_all,m_money_positions_short_all,prod_merc_positions_long,prod_merc_positions_short,swap_positions_long_all,swap__positions_short_all,open_interest_all&cftc_contract_market_code=073732&$where=report_date_as_yyyy_mm_dd%3E%3D%272010-01-01%27&$order=report_date_as_yyyy_mm_dd&$limit=5000';
+async function getCot(code = '073732') {
+  const u = 'https://publicreporting.cftc.gov/resource/72hh-3qpy.json?$select=report_date_as_yyyy_mm_dd,m_money_positions_long_all,m_money_positions_short_all,prod_merc_positions_long,prod_merc_positions_short,swap_positions_long_all,swap__positions_short_all,open_interest_all&cftc_contract_market_code=' + code + '&$where=report_date_as_yyyy_mm_dd%3E%3D%272010-01-01%27&$order=report_date_as_yyyy_mm_dd&$limit=5000';
   const j = await getJSON(u), m = new Map(), ex = [];
   for (const e of j) {
     const w = weekOf(dayOf(Date.parse(e.report_date_as_yyyy_mm_dd.slice(0, 10) + 'T00:00:00Z'))), oi = +e.open_interest_all;
@@ -249,6 +250,28 @@ async function getWeather(today) {
   return { today: tIso, past30: { ci: agg(CI, T[0], iso(today - 1)), gh: agg(GH, T[0], iso(today - 1)) }, next14: { ci: agg(CI, tIso, end14), gh: agg(GH, tIso, end14) }, daily };
 }
 
+// ---------- pozostałe instrumenty (obserwacja + prognoza; sygnały tylko po pozytywnym teście) ----------
+// Test 03.12.2026 (2018–2026, ten sam model): kawa −4,3%/rok, cukier −9,3%/rok, ropa −1,2%/rok, gaz +12,7%/rok przy trafności 52% w 2024–26 i spadku do −39% – sygnały wyłączone.
+export const INSTRUMENTS = [
+  { id: 'kawa', name: 'Kawa arabika', yahoo: 'KC=F', cftc: '083731', dec: 2, unit: 'USc/lb' },
+  { id: 'cukier', name: 'Cukier nr 11', yahoo: 'SB=F', cftc: '080732', dec: 2, unit: 'USc/lb' },
+  { id: 'ropa', name: 'Ropa WTI', yahoo: 'CL=F', cftc: '067651', dec: 2, unit: 'USD/bbl' },
+  { id: 'gaz', name: 'Gaz ziemny', yahoo: 'NG=F', cftc: '023651', dec: 3, unit: 'USD/MMBtu' }];
+async function updateOther(I, wNow) {
+  const file = new URL(`../data/${I.id}.json`, import.meta.url);
+  let prev = {}; try { prev = JSON.parse(await readFile(file, 'utf8')); } catch {}
+  const out = { ...prev, id: I.id, name: I.name, unit: I.unit, updated: new Date().toISOString(), errors: [] };
+  const step = async (name, fn) => { try { return await fn(); } catch (e) { out.errors.push(name + ': ' + e.message); console.error(I.id, name, e.message); return null; } };
+  const px = await step('notowania', () => getPrices(I.yahoo, I.dec));
+  if (px) out.price = { asOf: px.asOf, rows: px.daily };
+  const mm = await step('CFTC', () => getCot(I.cftc));
+  if (px && mm) { const c = await step('model', async () => cotModel(px.weekly, mm, wNow)); if (c) { const { hist, curve, ...st } = c.signal; out.cot = { ...c, signal: { ...st, enabled: false } }; } }
+  out.fresh = { price: !!px, cot: !!mm };
+  if (!out.price) return;
+  await writeFile(file, JSON.stringify(out));
+  console.log('Zapisano ' + I.id + '.json', { sesji: out.price.rows.length, bledy: out.errors });
+}
+
 // ---------- główna procedura ----------
 export async function main() {
   let prev = {}; try { prev = JSON.parse(await readFile(OUT, 'utf8')); } catch {}
@@ -274,5 +297,6 @@ export async function main() {
   await mkdir(new URL('../data/', import.meta.url), { recursive: true });
   await writeFile(OUT, JSON.stringify(out));
   console.log('Zapisano data.json', { sesji: out.price.rows.length, bledy: out.errors });
+  for (const I of INSTRUMENTS) await updateOther(I, wNow);
 }
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) await main();
