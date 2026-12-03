@@ -1,0 +1,57 @@
+// Szybka aktualizacja (co godzinę): akcje Anthropic (ANT) z notowaniami przed i po sesji.
+// Powiadomienie, gdy zmiana względem poprzedniego zamknięcia przekroczy kolejny próg 5% (raz na próg dziennie).
+import { readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const OUT = new URL('../data/ant.json', import.meta.url);
+const SYM = 'ANT', STEP = 0.05, DAY = 864e5;
+
+let fetchImpl = globalThis.fetch;
+export function setFetch(f) { fetchImpl = f; }
+async function chart(q) {
+  let err;
+  for (const host of ['query1', 'query2']) for (let i = 0; i < 2; i++) {
+    try {
+      const r = await fetchImpl(`https://${host}.finance.yahoo.com/v8/finance/chart/${SYM}?${q}`, { headers: { 'User-Agent': 'Mozilla/5.0 (kakao-app)' } });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return (await r.json()).chart.result[0];
+    } catch (e) { err = e; await new Promise(s => setTimeout(s, 1500)); }
+  }
+  throw err;
+}
+const f2 = v => v.toFixed(2).replace('.', ',');
+export function sessionOf(t, gmt) { const m = (((t + gmt) % 86400) + 86400) % 86400 / 60; return m < 570 ? 'przed sesją' : m < 960 ? 'sesja' : 'po sesji'; }
+
+export async function main(now = Date.now()) {
+  let prev = {}; try { prev = JSON.parse(await readFile(OUT, 'utf8')); } catch {}
+  const d = await chart('range=6mo&interval=1d'), h = await chart('range=5d&interval=60m&includePrePost=true');
+  const m = d.meta, gmt = m.gmtoffset ?? -18000;
+  const etDay = t => Math.floor((t + gmt) / 86400);
+  const daily = d.timestamp.map((t, i) => [etDay(t), d.indicators.quote[0].close[i]]).filter(e => e[1] != null).map(([x, c]) => [x, +c.toFixed(2)]);
+  const intra = h.timestamp.map((t, i) => [t, h.indicators.quote[0].close[i]]).filter(e => e[1] != null).map(([t, c]) => [t, +c.toFixed(2)]);
+  let last = intra[intra.length - 1] || [m.regularMarketTime, m.regularMarketPrice];
+  if (m.regularMarketTime > last[0]) last = [m.regularMarketTime, +m.regularMarketPrice.toFixed(2)];
+  const lday = etDay(last[0]), session = sessionOf(last[0], gmt);
+  const refRow = [...daily].reverse().find(r => r[0] < lday) || daily[0];
+  const change = last[1] / refRow[1] - 1;
+  if (prev.last && prev.last.time === last[0] && prev.last.price === last[1]) { console.log('ANT bez zmian'); return; }
+  const rets = daily.slice(1).map((r, i) => Math.log(r[1] / daily[i][1]));
+  const sd = rets.length >= 3 ? Math.sqrt(rets.reduce((a, x) => a + x * x, 0) / rets.length) : null;
+  // powiadomienie przy przekroczeniu kolejnego progu 5% (w górę lub w dół) w danym dniu
+  const lvl = Math.trunc(change / STEP) * STEP, dk = new Date(lday * DAY).toISOString().slice(0, 10);
+  let alert = prev.alert && prev.alert.date === dk ? prev.alert : { date: dk, level: 0 };
+  if (Math.abs(lvl) >= STEP && (Math.sign(lvl) !== Math.sign(alert.level) || Math.abs(lvl) > Math.abs(alert.level))) {
+    alert = { date: dk, level: +lvl.toFixed(2) };
+    const msg = { title: `Anthropic (ANT): ${change > 0 ? '+' : ''}${f2(change * 100)}%`, body: `Kurs ${f2(last[1])} USD (${session}) wobec ${f2(refRow[1])} USD na zamknięciu ${new Date(refRow[0] * DAY).toISOString().slice(0, 10).split('-').reverse().join('.')}.`, at: new Date(now).toISOString() };
+    await writeFile(join(tmpdir(), 'kakao-notify.json'), JSON.stringify(msg)).catch(() => {});
+    console.log('Powiadomienie:', msg.title);
+  }
+  const out = { updated: new Date(now).toISOString(), symbol: SYM, name: m.longName || 'Anthropic, PBC', exchange: m.fullExchangeName || 'Nasdaq', currency: m.currency || 'USD',
+    firstTrade: m.firstTradeDate, gmtoffset: gmt, last: { price: last[1], time: last[0], session }, ref: { price: refRow[1], day: refRow[0] }, change,
+    regular: { price: m.regularMarketPrice, time: m.regularMarketTime, high: m.regularMarketDayHigh, low: m.regularMarketDayLow, volume: m.regularMarketVolume },
+    hi52: m.fiftyTwoWeekHigh, lo52: m.fiftyTwoWeekLow, sd, daily, intra, alert };
+  await writeFile(OUT, JSON.stringify(out));
+  console.log('Zapisano ant.json', { cena: last[1], zmiana: (change * 100).toFixed(2) + '%', sesja: session });
+}
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) await main();
