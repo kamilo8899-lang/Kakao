@@ -53,7 +53,7 @@ button:focus-visible,.btn:focus-visible,summary:focus-visible{outline:2px solid 
 .grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:clamp(20px,3vw,40px)}
 @media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}}
 .card{background:var(--card);border-radius:12px;padding:clamp(16px,2.4vw,26px)}
-table{border-collapse:collapse;width:100%;font-size:15px}th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+table{border-collapse:collapse;width:100%;font-size:15px}th,td{padding:8px 6px;vertical-align:top;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
 th{font-weight:500;color:var(--mute);font-size:13px}th:first-child,td:first-child{text-align:left}
 tr.hl td{font-weight:600;background:var(--accw2)}
 .sig{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:15px}.sig dt{color:var(--mute)}.sig dd{margin:0}
@@ -66,6 +66,8 @@ tr.hl td{font-weight:600;background:var(--accw2)}
 .hb .tr b{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}.hb span:last-child{text-align:right;white-space:nowrap}
 .news{margin:0;padding-left:18px;font-size:15px}.news li{margin:6px 0}.news a{color:var(--mute)}
 .fig.mini{min-height:170px}
+#ftab td,#ftab th{white-space:normal;text-align:left}#ftab td:first-child{font-weight:600;min-width:11em}#ftab td:nth-child(2){min-width:13em}#ftab td:last-child{color:var(--mute);font-size:14px}#ftab .tag{white-space:nowrap}
+@media(max-width:600px){#ftab thead{display:none}#ftab tr{display:block;padding:10px 0;border-bottom:1px solid var(--line)}#ftab td{display:block;border:0;padding:2px 0;min-width:0!important}#ftab td:nth-child(3){padding:4px 0}}
 .sbox{display:flex;gap:16px;align-items:center;margin-top:18px;padding:14px 16px;border-radius:12px;background:#3a2318}
 .pill{flex:none;font:800 22px/1 -apple-system,system-ui,sans-serif;letter-spacing:.02em;padding:12px 16px;border-radius:10px;color:#fff;background:#6b5446}
 .pill.buy{background:#2b8a3e}.pill.sell{background:#c92a2a}.sbox p{margin:0;font-size:15px;line-height:1.4}.sbox small{color:var(--bandmute);font-size:13px}
@@ -157,6 +159,13 @@ details summary{cursor:pointer;font-weight:600;min-height:32px}
  </div>
 </div></section>
 
+<section class="band" style="padding-top:0"><div class="wrap">
+ <h2>Czynniki wpływające na cenę</h2>
+ <p class="note" style="margin-top:-6px">Każdy czynnik z historią danych sprawdzono tą samą metodą (test 2018–2023 i 2024–2026). Do modelu trafia tylko taki, który poprawia sygnały w obu okresach.</p>
+ <div class="scroll" style="max-height:none"><table class="stack" id="ftab"></table></div>
+ <p class="note" id="fnote"></p>
+</div></section>
+
 <section class="band" style="padding-top:0"><div class="wrap"><div class="card" style="max-width:760px">
  <h2>Powiadomienia o zmianie sygnału</h2>
  <div id="push"></div>
@@ -165,7 +174,7 @@ details summary{cursor:pointer;font-weight:600;min-height:32px}
 <section class="band" style="padding-top:0"><div class="wrap">
  <div style="max-width:760px">
   <h2>Metoda i źródła</h2>
-  <p style="margin-top:0">Prognoza i sygnały opierają się na pozycjach funduszy inwestycyjnych (raport CFTC „managed money”): pozycji netto jako % otwartych kontraktów, jej zmianie w 4 tygodnie i odchyleniu od średniej z 3 lat. Prognozę kursu liczy regresja grzbietowa (horyzont 1 i 2 tygodni, dla 3 i 7 sesji wartości interpolowane), a sygnały – klasyfikator logistyczny oceniający prawdopodobieństwo wzrostu w kolejnym tygodniu. Oba modele uczone są na danych tygodniowych od 2013 r. Szerokość przedziałów wynika ze zmienności EWMA (λ = 0,94), skalowanej tak, by w teście wstecznym przedział 80% obejmował ok. 80% faktycznych wyników.</p>
+  <p style="margin-top:0">Prognoza i sygnały opierają się na pozycjach funduszy inwestycyjnych (raport CFTC „managed money”): pozycji netto jako % otwartych kontraktów, jej zmianie w 4 tygodnie i odchyleniu od średniej z 3 lat. Prognozę kursu liczy regresja grzbietowa (horyzont 1 i 2 tygodni, dla 3 i 7 sesji wartości interpolowane), a sygnały – klasyfikator logistyczny oceniający prawdopodobieństwo wzrostu w kolejnym tygodniu. Oba modele uczone są na danych tygodniowych od 2013 r. Sprawdzono też pozostałe grupy z raportu CFTC, liczbę otwartych kontraktów, El Niño / La Niña, sezonowość, styczniowy przegląd indeksów surowcowych, kurs funta, opady, dolara i wskaźniki techniczne – żaden z tych czynników nie poprawił sygnałów w obu okresach testu. Szerokość przedziałów wynika ze zmienności EWMA (λ = 0,94), skalowanej tak, by w teście wstecznym przedział 80% obejmował ok. 80% faktycznych wyników.</p>
   <div class="disc">Prognoza ma charakter orientacyjny i statystyczny. Dane aktualizują się automatycznie w dni robocze po zamknięciu sesji. Źródła: Yahoo Finance (notowania CC=F i indeks dolara), CFTC Commitments of Traders, Open-Meteo. Aplikacja nie stanowi rekomendacji inwestycyjnej.</div>
  </div>
 </div></section>
