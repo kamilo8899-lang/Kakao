@@ -165,6 +165,61 @@ export function signals(wf, pf, feats, N, ok) {
   };
 }
 
+// ---------- sygnały dla pozostałych surowców (03.12.2026) ----------
+// Dla każdego surowca sprawdzono 28 wariantów (klasyfikator pozycji funduszy, trend cenowy, skrajne pozycje funduszy;
+// z pozycją na spadek i bez niej). Wariant wybrany wyłącznie na latach 2018–2023 (najwyższy wskaźnik Sharpe),
+// lata 2024–2026 służą jako niezależne sprawdzenie (pole check).
+export function variantSignal(wPrice, wMM, wNow, V) {
+  const N = wNow - W0 + 1, ok = v => v != null && isFinite(v);
+  const lp = [...Array(N)].map((_, i) => wPrice.has(W0 + i) ? Math.log(wPrice.get(W0 + i)) : NaN);
+  const mm = [...Array(N)].map((_, i) => wMM.has(W0 + i) ? wMM.get(W0 + i) : NaN);
+  const lag = mm.map((_, i) => i >= 1 ? mm[i - 1] : NaN);
+  const ch4 = lag.map((_, i) => i >= 5 ? mm[i - 1] - mm[i - 5] : NaN);
+  const mu = rolling(lag, 156, 52, mean), sg = rolling(lag, 156, 52, sd1), z = lag.map((v, i) => (v - mu[i]) / sg[i]);
+  const lpf = []; lp.forEach((v, i) => lpf.push(isFinite(v) ? v : (i ? lpf[i - 1] : NaN)));
+  const ret = L => lpf.map((v, i) => i >= L ? v - lpf[i - L] : NaN);
+  const B = { lag, ch4, z, r4: ret(4), r13: ret(13), r26: ret(26) };
+  const y = lp.map((v, i) => i + 1 < N ? lp[i + 1] - v : NaN);
+  const trainFrom = weekOf(Date.parse(TRAIN_FROM) / DAY) - W0, testFrom = weekOf(Date.parse(TEST_FROM) / DAY) - W0;
+  const lo = p => (V.lo && p < 0 ? 0 : p), f1 = v => (v * 100).toFixed(1).replace('.', ',').replace('-', '−');
+  const P = []; let rule;
+  if (V.type === 'logit') {
+    const F = i => V.feats.map(f => B[f][i]), D = [];
+    for (let i = trainFrom; i < N - 1; i++) { const x = F(i); if (x.every(ok) && ok(y[i])) D.push({ i, x, y: y[i] }); }
+    const test = D.filter(d => d.i >= testFrom), Q = []; let m = null;
+    test.forEach((d, k) => { if (k % 8 === 0) { const tr = D.filter(e => e.i <= d.i - 1); m = logit(tr.map(e => e.x), tr.map(e => e.y > 0 ? 1 : 0)); } Q.push(prob(m, d.x) - 0.5); });
+    test.forEach((d, k) => { const past = Q.slice(0, k), thr = past.length >= 20 ? V.k * sd1(past) : NaN;
+      P.push({ w: W0 + d.i, y: d.y, pos: lo(isFinite(thr) ? (Q[k] > thr ? 1 : Q[k] < -thr ? -1 : 0) : 0) }); });
+    const full = logit(D.map(e => e.x), D.map(e => e.y > 0 ? 1 : 0)), thr = V.k * sd1(Q);
+    rule = i => { const x = F(i); if (!x.every(ok)) return null; const p = prob(full, x) - 0.5;
+      return { p, prob: p + 0.5, pos: lo(p > thr ? 1 : p < -thr ? -1 : 0),
+        why: `Prawdopodobieństwo wzrostu w tygodniu: ${Math.round((p + 0.5) * 100)}%. KUP powstaje powyżej ${Math.round((0.5 + thr) * 100)}%` + (V.lo ? '; pozycji na spadek model nie zajmuje.' : `, SPRZEDAJ poniżej ${Math.round((0.5 - thr) * 100)}%.`) }; };
+  } else {
+    rule = i => { const v = B[V.f][i]; if (!ok(v)) return null;
+      const pos = lo(V.type === 'trend' ? Math.sign(v) : v > V.Z ? -1 : v < -V.Z ? 1 : 0);
+      const why = V.type === 'trend' ? `Kurs jest ${v > 0 ? 'wyżej' : 'niżej'} niż ${V.f.slice(1)} tygodnie wcześniej (${v > 0 ? '+' : ''}${f1(Math.exp(v) - 1)}%).`
+        : `Pozycja netto funduszy odbiega od średniej z 3 lat o ${(v).toFixed(1).replace('.', ',').replace('-', '−')} odchylenia standardowego; KUP powstaje poniżej −${String(V.Z).replace('.', ',')}.`;
+      return { v, pos, why }; };
+    for (let i = testFrom; i < N - 1; i++) if (ok(y[i])) { const r = rule(i); P.push({ w: W0 + i, y: y[i], pos: r ? r.pos : 0 }); }
+  }
+  const perf = (a, b) => { let eq = 1, pk = 1, dd = 0, prev = 0, n = 0, hit = 0, bh = 1, w0 = null, w1 = null, trades = 0; const R = [], years = {}, curve = [];
+    P.forEach(e => { const yr = weekDate(e.w).slice(0, 4); if (yr < a || yr > b) { prev = e.pos; return; } if (w0 === null) w0 = e.w; w1 = e.w;
+      const r = e.pos * (Math.exp(e.y) - 1) - Math.abs(e.pos - prev) * COST; if (e.pos !== prev) trades++; prev = e.pos;
+      eq *= 1 + r; pk = Math.max(pk, eq); dd = Math.min(dd, eq / pk - 1); bh *= Math.exp(e.y); R.push(r); if (e.pos) { n++; if (e.pos * e.y > 0) hit++; }
+      years[yr] = (years[yr] ?? 1) * (1 + r); curve.push([e.w, +eq.toFixed(4)]); });
+    const yrs = (w1 - w0) / 52.18;
+    return { ann: eq ** (1 / yrs) - 1, annBH: bh ** (1 / yrs) - 1, mdd: dd, hit: n ? hit / n : 0, inMarket: n / R.length, trades, weeks: R.length,
+      sharpe: mean(R) / sd1(R) * Math.sqrt(52), years: Object.fromEntries(Object.entries(years).map(([k, v]) => [k, v - 1])), curve, from: weekDate(w0), to: weekDate(w1) }; };
+  const all = perf('2018', '2099'), sel = perf('2018', '2023'), hold = perf('2024', '2099');
+  const pick = s => ({ ann: s.ann, annBH: s.annBH, mdd: s.mdd, hit: s.hit, sharpe: s.sharpe, from: s.from, to: s.to });
+  const nxt = rule(N - 1), cur = rule(N - 2), L = p => LABEL[p];
+  const { curve, sharpe, ...stats } = all;
+  return { k: V.k ?? null, cost: COST, model: V.type, variant: V.id, desc: V.desc, enabled: true, thr: null,
+    next: nxt && { ...nxt, label: L(nxt.pos), from: iso((N - 1 + W0) * 7 - 3 + 4) },
+    current: cur && { ...cur, label: L(cur.pos), from: iso((N - 2 + W0) * 7 - 3 + 4) },
+    stats, check: { sel: pick(sel), hold: pick(hold) }, hist: P.map(e => [e.w, e.pos]), curve };
+}
+
 // ---------- dziennik sygnałów (rzeczywista skuteczność od wdrożenia) ----------
 // Wpis = sygnał obowiązujący od zamknięcia piątku. Do piątku włącznie może się zmienić, potem jest zamrożony.
 // Rozliczenie: kurs zamknięcia w dniu wejścia i 7 dni później (ostatnia sesja do tej daty).
@@ -253,10 +308,14 @@ async function getWeather(today) {
 // ---------- pozostałe instrumenty (obserwacja + prognoza; sygnały tylko po pozytywnym teście) ----------
 // Test 03.12.2026 (2018–2026, ten sam model): kawa −4,3%/rok, cukier −9,3%/rok, ropa −1,2%/rok, gaz +12,7%/rok przy trafności 52% w 2024–26 i spadku do −39% – sygnały wyłączone.
 export const INSTRUMENTS = [
-  { id: 'kawa', name: 'Kawa arabika', yahoo: 'KC=F', cftc: '083731', dec: 2, unit: 'USc/lb' },
-  { id: 'cukier', name: 'Cukier nr 11', yahoo: 'SB=F', cftc: '080732', dec: 2, unit: 'USc/lb' },
-  { id: 'ropa', name: 'Ropa WTI', yahoo: 'CL=F', cftc: '067651', dec: 2, unit: 'USD/bbl' },
-  { id: 'gaz', name: 'Gaz ziemny', yahoo: 'NG=F', cftc: '023651', dec: 3, unit: 'USD/MMBtu' }];
+  { id: 'kawa', name: 'Kawa arabika', yahoo: 'KC=F', cftc: '083731', dec: 2, unit: 'USc/lb',
+    sig: { id: 'trend-r4', type: 'trend', f: 'r4', lo: false, desc: 'KUP, gdy kurs na zamknięciu tygodnia jest wyżej niż 4 tygodnie wcześniej; SPRZEDAJ (pozycja na spadek), gdy jest niżej. Model zawsze zajmuje pozycję i podąża za krótkim trendem. Sygnał na kolejny tydzień ustala się na zamknięciu piątkowej sesji – do tego czasu może się jeszcze zmienić.' } },
+  { id: 'cukier', name: 'Cukier nr 11', yahoo: 'SB=F', cftc: '080732', dec: 2, unit: 'USc/lb',
+    sig: { id: 'contra-z1.5-long', type: 'contra', f: 'z', Z: 1.5, lo: true, desc: 'KUP, gdy fundusze inwestycyjne są wyjątkowo mocno nastawione na spadek (pozycja netto ponad 1,5 odchylenia standardowego poniżej średniej z 3 lat) – po takim skrajnym pesymizmie rynek częściej odbijał. W pozostałych tygodniach CZEKAJ; sygnałów SPRZEDAJ nie ma.' } },
+  { id: 'ropa', name: 'Ropa WTI', yahoo: 'CL=F', cftc: '067651', dec: 2, unit: 'USD/bbl',
+    sig: { id: 'trend-r4-long', type: 'trend', f: 'r4', lo: true, desc: 'KUP, gdy kurs na zamknięciu tygodnia jest wyżej niż 4 tygodnie wcześniej; w przeciwnym razie CZEKAJ. Sygnałów SPRZEDAJ nie ma. Sygnał na kolejny tydzień ustala się na zamknięciu piątkowej sesji – do tego czasu może się jeszcze zmienić.' } },
+  { id: 'gaz', name: 'Gaz ziemny', yahoo: 'NG=F', cftc: '023651', dec: 3, unit: 'USD/MMBtu',
+    sig: { id: 'fund-k1-long', type: 'logit', feats: ['lag', 'ch4', 'z'], k: 1, lo: true, desc: 'Ten sam klasyfikator pozycji funduszy co dla kakao, ale tylko pozycje na wzrost: KUP, gdy prawdopodobieństwo wzrostu w kolejnym tygodniu jest wyraźnie powyżej 50%; w pozostałych tygodniach CZEKAJ.' } }];
 async function updateOther(I, wNow) {
   const file = new URL(`../data/${I.id}.json`, import.meta.url);
   let prev = {}; try { prev = JSON.parse(await readFile(file, 'utf8')); } catch {}
@@ -265,11 +324,20 @@ async function updateOther(I, wNow) {
   const px = await step('notowania', () => getPrices(I.yahoo, I.dec));
   if (px) out.price = { asOf: px.asOf, rows: px.daily };
   const mm = await step('CFTC', () => getCot(I.cftc));
-  if (px && mm) { const c = await step('model', async () => cotModel(px.weekly, mm, wNow)); if (c) { const { hist, curve, ...st } = c.signal; out.cot = { ...c, signal: { ...st, enabled: false } }; } }
+  if (px && mm) { const c = await step('model', async () => cotModel(px.weekly, mm, wNow)); if (c) out.cot = c;
+    const sg = await step('sygnał', async () => variantSignal(px.weekly, mm, wNow, I.sig)); if (out.cot) { const { hist, curve, ...st } = out.cot.signal; out.cot.signal = sg || { ...st, enabled: false }; } }
   out.fresh = { price: !!px, cot: !!mm };
-  if (!out.price) return;
+  if (!out.price) return null;
+  const was = prev.cot?.signal?.enabled === false ? null : prev.cot?.signal?.next, nxt = out.cot?.signal?.enabled ? out.cot.signal.next : null;
+  let note = null;
+  if (nxt && (!was || nxt.label !== was.label)) {
+    const last = String(out.price.rows.at(-1)[1]).replace('.', ',');
+    note = { short: I.name + ' ' + nxt.label, title: I.name + ': sygnał ' + nxt.label,
+      body: `${I.name}: sygnał ${nxt.label}${was ? ' (wcześniej ' + was.label + ')' : ''} od zamknięcia sesji ${nxt.from.split('-').reverse().join('.')}. Kurs ${last} ${I.unit}.` };
+  }
   await writeFile(file, JSON.stringify(out));
-  console.log('Zapisano ' + I.id + '.json', { sesji: out.price.rows.length, bledy: out.errors });
+  console.log('Zapisano ' + I.id + '.json', { sesji: out.price.rows.length, sygnal: out.cot?.signal?.next?.label, bledy: out.errors });
+  return note;
 }
 
 // ---------- główna procedura ----------
@@ -291,12 +359,18 @@ export async function main() {
   if (nxt && (!was || nxt.label !== was.label)) {
     const last = out.price.rows.at(-1)[1];
     out.notify = { title: 'Kakao: sygnał ' + nxt.label, body: `Model zmienił sygnał${was ? ' z ' + was.label : ''} na ${nxt.label} od zamknięcia sesji ${nxt.from.split('-').reverse().join('.')}. Kurs ${last} USD/t.`, at: out.updated };
-    await writeFile(join(tmpdir(), 'kakao-notify.json'), JSON.stringify(out.notify)).catch(() => {});
   } else delete out.notify;
+  const notes = out.notify ? [{ ...out.notify, short: 'Kakao ' + nxt.label, body: 'Kakao: ' + out.notify.body }] : [];
   if (!out.price) throw new Error('Brak notowań – nie zapisuję pliku. ' + out.errors.join('; '));
   await mkdir(new URL('../data/', import.meta.url), { recursive: true });
   await writeFile(OUT, JSON.stringify(out));
   console.log('Zapisano data.json', { sesji: out.price.rows.length, bledy: out.errors });
-  for (const I of INSTRUMENTS) await updateOther(I, wNow);
+  for (const I of INSTRUMENTS) { const n = await updateOther(I, wNow); if (n) notes.push(n); }
+  // jedno powiadomienie zbiorcze, gdy zmieniło się kilka sygnałów naraz
+  if (notes.length) {
+    const msg = notes.length === 1 ? { title: notes[0].title, body: notes[0].body } : { title: 'Zmiana sygnałów: ' + notes.map(n => n.short).join(', '), body: notes.map(n => n.body).join(' ') };
+    await writeFile(join(tmpdir(), 'kakao-notify.json'), JSON.stringify({ ...msg, at: out.updated })).catch(() => {});
+    console.log('Powiadomienie:', msg.title);
+  }
 }
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) await main();
