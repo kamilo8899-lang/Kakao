@@ -29,7 +29,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system
 h1,h2{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display",system-ui,sans-serif;line-height:1.08;text-wrap:balance;margin:0}
 h1{font-size:clamp(28px,4.2vw,46px);font-weight:700}h2{font-size:22px;font-weight:700;margin-bottom:12px}
 .band{padding:clamp(24px,4vw,56px) max(5vw,16px,env(safe-area-inset-right))}
-.top{padding-top:max(clamp(24px,4vw,56px),calc(env(safe-area-inset-top) + 12px))}
+.top{padding-top:max(clamp(24px,4vw,56px),calc(env(safe-area-inset-top) + 20px))}
 main{padding-bottom:env(safe-area-inset-bottom)}
 body{-webkit-tap-highlight-color:transparent}.wrap{max-width:1240px;margin:0 auto}
 .top{background:var(--band);color:var(--bandink)}.top .meta{color:var(--bandmute);font-size:14px;margin:0 0 10px}
@@ -37,7 +37,7 @@ body{-webkit-tap-highlight-color:transparent}.wrap{max-width:1240px;margin:0 aut
 .kpi{border-top:1px solid #5a4032;padding-top:10px}.kpi b{display:block;font:700 clamp(24px,3vw,32px)/1.1 -apple-system,system-ui,sans-serif;white-space:nowrap}
 .kpi span{color:var(--bandmute);font-size:14px}.kpi .lab{display:block;color:var(--bandink);font-size:14px;margin-bottom:4px}
 .kpi.acc b{color:#f3a54f}
-.stat{display:flex;gap:12px;align-items:flex-start;justify-content:space-between}.rf{background:transparent;color:var(--bandink);border-color:#5a4032;min-height:36px;padding:6px 12px;font-size:14px;flex:none}
+.urow{display:flex;gap:12px;align-items:center;justify-content:space-between;margin-top:14px}.urow .meta{margin:0}.rf{min-height:44px!important;padding:8px 16px!important;font-size:15px!important}.stat{display:flex;gap:12px;align-items:flex-start;justify-content:space-between}.rf{background:transparent;color:var(--bandink);border-color:#5a4032;min-height:36px;padding:6px 12px;font-size:14px;flex:none}
 .loading main,.loading .kpis{opacity:.35}
 .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
 button,.btn{font:500 15px -apple-system,system-ui,sans-serif;min-height:40px;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
@@ -89,10 +89,10 @@ details summary{cursor:pointer;font-weight:600;min-height:32px}
 </head>
 <body class="loading">
 <header class="band top"><div class="wrap">
- <div class="stat"><p class="meta" id="meta">Kakao · ICE US (CC=F) · USD za tonę</p><button id="refresh" type="button" class="rf">Odśwież</button></div>
- <p class="meta" id="upd" aria-live="polite"></p>
+ <p class="meta" id="meta">Kakao · ICE US (CC=F) · USD za tonę</p>
  <h1 id="title">Kakao – wczytywanie danych…</h1>
  <div class="sbox" id="sbox"></div>
+ <div class="urow"><p class="meta" id="upd" aria-live="polite"></p><button id="refresh" type="button" class="rf">Odśwież</button></div>
  <div class="kpis" id="kpis"></div>
 </div></header>
 
