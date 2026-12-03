@@ -73,6 +73,23 @@ export function ridge(X, y, alpha = 50) {
   return { b, b0: my - b.reduce((s, v, j) => s + v * mx[j], 0) };
 }
 const predict = (m, x) => m.b0 + m.b.reduce((s, v, j) => s + v * x[j], 0);
+// regresja logistyczna z karą L2 (jak sklearn: StandardScaler + LogisticRegression(C=0.1)), metoda Newtona
+export function logit(X, y, C = 0.1) {
+  const k = X[0].length, mx = [...Array(k)].map((_, j) => mean(X.map(r => r[j])));
+  const sx = [...Array(k)].map((_, j) => Math.sqrt(mean(X.map(r => (r[j] - mx[j]) ** 2))) || 1);
+  const Z = X.map(r => [1, ...r.map((v, j) => (v - mx[j]) / sx[j])]), K = k + 1; let w = new Array(K).fill(0);
+  for (let it = 0; it < 50; it++) {
+    const g = new Array(K).fill(0), Hs = [...Array(K)].map(() => new Array(K).fill(0));
+    Z.forEach((z, i) => { const p = 1 / (1 + Math.exp(-z.reduce((s, v, j) => s + v * w[j], 0))), d = p - y[i], h = p * (1 - p);
+      for (let a = 0; a < K; a++) { g[a] += d * z[a]; for (let b = 0; b < K; b++) Hs[a][b] += h * z[a] * z[b]; } });
+    for (let a = 1; a < K; a++) { g[a] += w[a] / C; Hs[a][a] += 1 / C; }
+    const st = solve3(Hs, g); w = w.map((v, j) => v - st[j]);
+    if (Math.max(...st.map(Math.abs)) < 1e-10) break;
+  }
+  const b = w.slice(1).map((v, j) => v / sx[j]);
+  return { b, b0: w[0] - b.reduce((s, v, j) => s + v * mx[j], 0) };
+}
+const prob = (m, x) => 1 / (1 + Math.exp(-predict(m, x)));
 
 // ---------- model pozycji funduszy ----------
 export function cotModel(wPrice, wMM, wNow) {
@@ -95,15 +112,20 @@ export function cotModel(wPrice, wMM, wNow) {
       if (k % 8 === 0) { const tr = D.filter(e => e.i <= d.i - H); m = ridge(tr.map(e => e.x), tr.map(e => e.y)); }
       P.push(predict(m, d.x)); Y.push(d.y);
     });
-    if (H === 1) { res.wf = test.map((d, k) => ({ w: W0 + d.i, p: P[k], y: d.y })); }
+    if (H === 1) { // sygnały: klasyfikator logistyczny – p = prawdopodobieństwo wzrostu − 0,5
+      let lm = null; const Q = [];
+      test.forEach((d, k) => { if (k % 8 === 0) { const tr = D.filter(e => e.i <= d.i - H); lm = logit(tr.map(e => e.x), tr.map(e => e.y > 0 ? 1 : 0)); } Q.push(prob(lm, d.x) - 0.5); });
+      res.wf = test.map((d, k) => ({ w: W0 + d.i, p: Q[k], y: d.y }));
+      res.fullL = logit(D.map(e => e.x), D.map(e => e.y > 0 ? 1 : 0));
+    }
     const full = ridge(D.map(e => e.x), D.map(e => e.y)), xNow = feats(N - 1);
-    if (H === 1) res.feats = feats, res.fullM = full;
+    if (H === 1) res.feats = feats;
     res[H] = { pred: xNow.every(ok) ? predict(full, xNow) : 0, x: xNow, n: Y.length,
       maeM: mean(Y.map((y, k) => Math.abs(Math.exp(y) - Math.exp(P[k])))), maeN: mean(Y.map(y => Math.abs(Math.exp(y) - 1))),
       hit: mean(Y.map((y, k) => Math.sign(y) === Math.sign(P[k]) ? 1 : 0)), up: mean(Y.map(y => y > 0 ? 1 : 0)) };
   }
   const hist = []; for (let i = Math.max(0, N - 157); i < N; i++) if (ok(mm[i])) hist.push([W0 + i, mm[i]]);
-  const signal = signals(res.wf, res.fullM, res.feats, N, ok);
+  const signal = signals(res.wf, x => prob(res.fullL, x) - 0.5, res.feats, N, ok);
   return { pred1: res[1].pred, pred2: res[2].pred, x: res[1].x, last: hist[hist.length - 1], hist, period: TEST_FROM.slice(0, 4) + '–' + new Date().getUTCFullYear(),
     bt: { 1: (({ n, maeM, maeN, hit, up }) => ({ n, maeM, maeN, hit, up }))(res[1]), 2: (({ n, maeM, maeN, hit, up }) => ({ n, maeM, maeN, hit, up }))(res[2]) }, signal };
 }
@@ -112,7 +134,7 @@ export function cotModel(wPrice, wMM, wNow) {
 // Pozycja ustalana na zamknięciu ostatniej sesji tygodnia i trzymana do zamknięcia kolejnego tygodnia.
 // Próg liczony wyłącznie z prognoz dostępnych wcześniej (bez zaglądania w przyszłość).
 const LABEL = { 1: 'KUP', '-1': 'SPRZEDAJ', 0: 'CZEKAJ' };
-export function signals(wf, fullM, feats, N, ok) {
+export function signals(wf, pf, feats, N, ok) {
   const pos = [], thrs = [];
   wf.forEach((e, k) => {
     const past = wf.slice(0, k).map(x => x.p);
@@ -131,16 +153,39 @@ export function signals(wf, fullM, feats, N, ok) {
   const days = (Date.parse(weekDate(wf.at(-1).w)) - Date.parse(weekDate(wf[0].w))) / DAY;
   const bh = wf.reduce((a, e) => a * Math.exp(e.y), 1);
   const thrNow = SIG_K * sd1(wf.map(x => x.p));
-  const sig = i => { const x = feats(i); if (!x.every(ok)) return null; const p = predict(fullM, x); return { p, pos: p > thrNow ? 1 : p < -thrNow ? -1 : 0 }; };
+  const sig = i => { const x = feats(i); if (!x.every(ok)) return null; const p = pf(x); return { p, prob: p + 0.5, pos: p > thrNow ? 1 : p < -thrNow ? -1 : 0 }; };
   const nxt = sig(N - 1), cur = sig(N - 2);
   return {
-    k: SIG_K, thr: thrNow, cost: COST,
+    k: SIG_K, thr: thrNow, cost: COST, model: 'logit',
     next: nxt && { ...nxt, label: LABEL[nxt.pos], from: iso((N - 1 + W0) * 7 - 3 + 4) },   // od zamknięcia piątku bieżącego tygodnia
     current: cur && { ...cur, label: LABEL[cur.pos], from: iso((N - 2 + W0) * 7 - 3 + 4) }, // trzymana od zamknięcia poprzedniego piątku
     stats: { ann: Math.pow(eq, 365.25 / days) - 1, annBH: Math.pow(bh, 365.25 / days) - 1, mdd, trades, inMarket: act / wf.length, hit: act ? hits / act : 0, weeks: wf.length,
       years: Object.fromEntries(Object.entries(years).map(([y, v]) => [y, v - 1])), from: weekDate(wf[0].w), to: weekDate(wf.at(-1).w) },
     hist: wf.map((e, k) => [e.w, pos[k]]), curve
   };
+}
+
+// ---------- dziennik sygnałów (rzeczywista skuteczność od wdrożenia) ----------
+// Wpis = sygnał obowiązujący od zamknięcia piątku. Do piątku włącznie może się zmienić, potem jest zamrożony.
+// Rozliczenie: kurs zamknięcia w dniu wejścia i 7 dni później (ostatnia sesja do tej daty).
+export function journal(prevJ, sg, rows, today) {
+  const J = (prevJ || []).map(e => ({ ...e }));
+  if (sg?.next) {
+    const f = sg.next.from, fd = dayOf(Date.parse(f)); let e = J.find(x => x.from === f);
+    if (!e) { e = { from: f }; J.push(e); }
+    if (today <= fd || e.label == null) Object.assign(e, { label: sg.next.label, pos: sg.next.pos, prob: +sg.next.prob.toFixed(4) });
+  }
+  const lastDay = rows[rows.length - 1][0];
+  const closeOn = d => { let c = null; for (const [x, v] of rows) if (x <= d) c = v; return c; };
+  for (const e of J) {
+    const fd = dayOf(Date.parse(e.from));
+    if (lastDay >= fd && (e.entry == null || today <= fd)) e.entry = closeOn(fd); // w dniu wejścia kurs może się jeszcze zmienić
+    if (e.entry != null && lastDay >= fd + 7 && (e.exit == null || today <= fd + 7)) {
+      e.exit = closeOn(fd + 7); e.exitDate = iso(fd + 7); e.move = +(e.exit / e.entry - 1).toFixed(5);
+      e.ret = +(e.pos * e.move).toFixed(5); e.hit = e.pos ? e.pos * e.move > 0 : null;
+    }
+  }
+  return J.sort((a, b) => a.from < b.from ? -1 : 1).slice(-104);
 }
 
 // ---------- źródła ----------
@@ -195,6 +240,7 @@ export async function main() {
   const dx = await step('dolar', getDxy); if (dx) out.dxy = dx;
   const wx = await step('pogoda', () => getWeather(today)); if (wx) out.wx = wx;
   out.fresh = { price: !!px, cot: !!mm, dxy: !!dx, wx: !!wx };
+  out.journal = journal(prev.journal, out.cot?.signal, out.price.rows, today);
   const was = prev.cot?.signal?.next, nxt = out.cot?.signal?.next;
   if (nxt && (!was || nxt.label !== was.label)) {
     const last = out.price.rows.at(-1)[1];
