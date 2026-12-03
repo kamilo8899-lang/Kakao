@@ -37,7 +37,7 @@ body{-webkit-tap-highlight-color:transparent}.wrap{max-width:1240px;margin:0 aut
 .kpi{border-top:1px solid #5a4032;padding-top:10px}.kpi b{display:block;font:700 clamp(24px,3vw,32px)/1.1 -apple-system,system-ui,sans-serif;white-space:nowrap}
 .kpi span{color:var(--bandmute);font-size:14px}.kpi .lab{display:block;color:var(--bandink);font-size:14px;margin-bottom:4px}
 .kpi.acc b{color:#f3a54f}
-.inav{display:flex;gap:6px;overflow-x:auto;margin:0 0 16px;padding-bottom:2px;scrollbar-width:none}.inav::-webkit-scrollbar{display:none}.inav a{flex:none;color:var(--bandink);text-decoration:none;font-size:14px;line-height:20px;padding:8px 14px;border:1px solid #5a4032;border-radius:999px}.inav a[aria-current=page]{background:var(--bandink);color:var(--band);border-color:var(--bandink);font-weight:600}body.nosig .sig-only,body.nosig .leg span:has(.lb),body.nosig .leg span:has(.sb){display:none}body:not([data-inst=kakao]) .only-kakao{display:none}body[data-inst=kakao] .not-kakao{display:none}
+.apphead{margin:0 0 14px;padding-top:8px;font-size:18px;font-weight:600;line-height:1.3;color:var(--bandink)}.inav{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 20px}.inav a{flex:none;color:var(--bandink);text-decoration:none;font-size:14px;line-height:20px;padding:11px 16px;border:1px solid #5a4032;border-radius:999px;touch-action:manipulation;-webkit-tap-highlight-color:rgba(246,236,228,.25)}.inav a[aria-current=page]{background:var(--bandink);color:var(--band);border-color:var(--bandink);font-weight:600}body.nosig .sig-only,body.nosig .leg span:has(.lb),body.nosig .leg span:has(.sb){display:none}body:not([data-inst=kakao]) .only-kakao{display:none}body[data-inst=kakao] .not-kakao{display:none}
 .urow{display:flex;gap:12px;align-items:center;justify-content:space-between;margin-top:14px}.urow .meta{margin:0}.rf{min-height:44px!important;padding:8px 16px!important;font-size:15px!important}.stat{display:flex;gap:12px;align-items:flex-start;justify-content:space-between}.rf{background:transparent;color:var(--bandink);border-color:#5a4032;min-height:36px;padding:6px 12px;font-size:14px;flex:none}
 .loading main,.loading .kpis{opacity:.35}
 .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
@@ -90,6 +90,7 @@ details summary{cursor:pointer;font-weight:600;min-height:32px}
 </head>
 <body class="loading" data-inst="kakao">
 <header class="band top"><div class="wrap">
+ <p class="apphead">Notowania i prognozy</p>
  <nav class="inav" aria-label="Instrumenty"><a href="#kakao" data-i="kakao">Kakao</a><a href="#kawa" data-i="kawa">Kawa</a><a href="#cukier" data-i="cukier">Cukier</a><a href="#ropa" data-i="ropa">Ropa</a><a href="#gaz" data-i="gaz">Gaz</a><a href="ant.html" data-i="ant">Anthropic</a></nav>
  <p class="meta" id="meta">Kakao · ICE US (CC=F) · USD za tonę</p>
  <h1 id="title">Kakao – wczytywanie danych…</h1>
