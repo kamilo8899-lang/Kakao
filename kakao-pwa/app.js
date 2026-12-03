@@ -135,7 +135,21 @@ const M = (() => {
 {
 let FUND = null;
 const VAPID_PUBLIC = 'BCfSbjg5zeANFMxuvG4WePtJkOgnXl84b0RbTWjlcPEoHvJKD28xpWoUK7zLzOK5EBQuBT7QBntfE9IiWB5CrL0';
-const nf = new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 0 });
+let nf = new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 0 });
+// instrumenty: kakao (pełny model z sygnałami) i pozostałe surowce (obserwacja + prognoza)
+const INSTS = {
+  kakao: { id: 'kakao', file: 'data/data.json', name: 'Kakao', unit: 'USD/t', dec: 0, meta: 'Kakao · ICE US (CC=F) · USD za tonę' },
+  kawa: { id: 'kawa', file: 'data/kawa.json', name: 'Kawa arabika', unit: 'USc/lb', dec: 2, meta: 'Kawa arabika · ICE US (KC=F) · centy USD za funt' },
+  cukier: { id: 'cukier', file: 'data/cukier.json', name: 'Cukier nr 11', unit: 'USc/lb', dec: 2, meta: 'Cukier nr 11 · ICE US (SB=F) · centy USD za funt' },
+  ropa: { id: 'ropa', file: 'data/ropa.json', name: 'Ropa WTI', unit: 'USD/bbl', dec: 2, meta: 'Ropa WTI · NYMEX (CL=F) · USD za baryłkę' },
+  gaz: { id: 'gaz', file: 'data/gaz.json', name: 'Gaz ziemny', unit: 'USD/MMBtu', dec: 3, meta: 'Gaz ziemny Henry Hub · NYMEX (NG=F) · USD za mln BTU' } };
+let INST = INSTS.kakao;
+function pickInst() {
+  INST = INSTS[location.hash.slice(1)] || INSTS.kakao;
+  nf = new Intl.NumberFormat('pl-PL', { maximumFractionDigits: INST.dec, minimumFractionDigits: INST.dec });
+  document.body.dataset.inst = INST.id; document.title = INST.name + ' – kurs i prognoza';
+  document.querySelectorAll('.inav a').forEach(a => a.setAttribute('aria-current', a.dataset.i === INST.id ? 'page' : 'false'));
+}
 const pf = new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 1, minimumFractionDigits: 1, signDisplay: 'exceptZero' });
 const pc = new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 0, style: 'percent' });
 const fmtD = (d, y = true) => { const x = new Date(d * M.DAY); const s = String(x.getUTCDate()).padStart(2, '0') + '.' + String(x.getUTCMonth() + 1).padStart(2, '0'); return y ? s + '.' + x.getUTCFullYear() : s; };
@@ -151,9 +165,9 @@ function render() {
   const w7 = (f7.hi - f7.lo) / 2, d7 = f7.p - last.c;
   const dir = Math.abs(d7) < w7 * 0.25 ? 'model nie widzi wyraźnego kierunku na tydzień' : d7 > 0 ? 'model wskazuje lekką przewagę wzrostów na tydzień' : 'model wskazuje lekką przewagę spadków na tydzień';
   const SG = FUND.cot && FUND.cot.signal;
-  $('title').textContent = 'Kakao po ' + nf.format(last.c) + ' USD/t – ' + (SG && SG.next ? 'sygnał modelu: ' + SG.next.label : dir);
+  $('title').textContent = INST.name + ' po ' + nf.format(last.c) + ' ' + INST.unit + ' – ' + (SG && SG.next && SG.enabled !== false ? 'sygnał modelu: ' + SG.next.label : dir);
   renderSignal(SG);
-  $('meta').textContent = 'Kakao · ICE US (CC=F) · USD za tonę · ' + note;
+  $('meta').textContent = INST.meta + ' · ' + note;
   const k = [
     ['Ostatni kurs', nf.format(last.c), pf.format(ch) + '% od ' + fmtD(prev.d, false) + (gap ? ' (po rolowaniu)' : '')],
     ['Prognoza: 3 sesje (' + fmtD(f3.d, false) + ')', nf.format(f3.p), '80%: ' + nf.format(f3.lo) + '–' + nf.format(f3.hi), 1],
@@ -183,7 +197,7 @@ function render() {
     ['Okresy zakończone wzrostem', pc.format(b1.up), pc.format(b2.up)],
     ['Liczba prognoz', b1.n, b2.n]].map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('') + '</tbody></table>' +
     `<p class="note" style="margin-bottom:0">Pokrycie przedziału 80% w teście dziennym (250 prognoz): ${pc.format(A.bt[3].cov80)} dla 3 sesji, ${pc.format(A.bt[7].cov80)} dla 7 sesji.</p>`;
-  renderFund();
+  if (INST.id === 'kakao') renderFund();
   const h = rows.slice(-60).reverse();
   $('hist').innerHTML = '<thead><tr><th>Data</th><th>Zamknięcie</th><th>Zmiana</th><th>Średnia 20</th><th>RSI</th></tr></thead><tbody>' + h.map(e => {
     const i = rows.indexOf(e), r = A.r[i];
@@ -228,7 +242,7 @@ function draw() {
   const band = (a, b) => 'M' + f0.map(f => X(f.d).toFixed(1) + ' ' + Y(f[a]).toFixed(1)).join('L') + 'L' + f0.slice().reverse().map(f => X(f.d).toFixed(1) + ' ' + Y(f[b]).toFixed(1)).join('L') + 'Z';
   g += `<rect x="${xs}" y="${pt}" width="${W - pr - xs}" height="${H - pt - pb}" fill="var(--card)"/><text x="${(xs + W - pr) / 2}" y="${H - 8}" text-anchor="middle" font-size="12" fill="var(--mute)">prognoza</text>`;
   const SGh = FUND && FUND.cot && FUND.cot.signal;
-  if (SGh) {
+  if (SGh && SGh.hist) {
     const held = SGh.hist.map(([w, p], i, a) => [w * 7 + 1, (i + 1 < a.length ? a[i + 1][0] : w + 1) * 7 + 1, p]); // od piątku tygodnia w do piątku kolejnego wpisu (pozycja trzymana także w tygodniach rolowania)
     if (SGh.current) { const f = Math.round(Date.parse(SGh.current.from + 'T00:00:00Z') / M.DAY); if (held.length) held[held.length - 1][1] = Math.min(held[held.length - 1][1], f); held.push([f, f + 7, SGh.current.pos]); }
     for (const [a, b, p] of held) { if (!p || b < d0 || a > dl) continue; const x1 = X(Math.max(a, d0)), x2 = X(Math.min(b, dl));
@@ -251,7 +265,7 @@ function hover(ev) {
   if (!best) return; const px = geo.X(best.d);
   let html, y;
   if (best.f) { const f = best.f; y = geo.Y(f.p);
-    html = `<div>${fmtD(f.d)} · prognoza +${f.h} ses.</div><div><span class="k" style="border-color:var(--acc)"></span><b>${nf.format(f.p)}</b> USD/t</div><div>80%: ${nf.format(f.lo)}–${nf.format(f.hi)}</div><div>95%: ${nf.format(f.lo95)}–${nf.format(f.hi95)}</div>`;
+    html = `<div>${fmtD(f.d)} · prognoza +${f.h} ses.</div><div><span class="k" style="border-color:var(--acc)"></span><b>${nf.format(f.p)}</b> ${esc(INST.unit)}</div><div>80%: ${nf.format(f.lo)}–${nf.format(f.hi)}</div><div>95%: ${nf.format(f.lo95)}–${nf.format(f.hi95)}</div>`;
   } else { const i = best.i; y = geo.Y(best.c);
     html = `<div>${fmtD(best.d)}</div><div><span class="k" style="border-color:var(--s1)"></span><b>${nf.format(best.c)}</b> zamknięcie</div>` +
       (A.sma20[i] != null ? `<div><span class="k" style="border-color:var(--s2)"></span><b>${nf.format(A.sma20[i])}</b> średnia 20</div>` : '') +
@@ -295,6 +309,9 @@ const dPL = s => s.split('-').reverse().join('.');
 const pct1 = v => new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 1, minimumFractionDigits: 1, signDisplay: 'exceptZero' }).format(v * 100) + '%';
 const pct2 = v => new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 2, minimumFractionDigits: 2, signDisplay: 'exceptZero' }).format(v * 100) + '%';
 function renderSignal(SG) {
+  document.body.classList.toggle('nosig', !!SG && SG.enabled === false);
+  if (SG && SG.enabled === false) { const S = SG.stats;
+    $('sbox').innerHTML = `<span class="pill">BRAK</span><p>Sygnały KUP/SPRZEDAJ są wyłączone dla tego instrumentu: w teście ${esc(S.from.slice(0, 4))}–${esc(S.to.slice(0, 4))} model pozycji funduszy nie dawał wiarygodnej przewagi (średnio ${esc(pct1(S.ann))} rocznie wobec ${esc(pct1(S.annBH))} przy kupnie i trzymaniu, największy spadek ${esc(pct1(S.mdd))}, trafność ${esc(pc.format(S.hit))}). Aplikacja pokazuje notowania i zakres prognozy.<br><small>Wynik modelu statystycznego, nie rekomendacja inwestycyjna.</small></p>`; return; }
   if (!SG || !SG.next) { $('sbox').innerHTML = '<p>Sygnał modelu niedostępny – brak danych CFTC.</p>'; return; }
   const n = SG.next, c = SG.current, thr = SG.thr;
   const why = n.prob != null
@@ -471,7 +488,8 @@ const fmtT = isoS => { const d = new Date(isoS); return d.toLocaleString('pl-PL'
 async function loadData(force) {
   document.body.classList.add('loading'); $('upd').textContent = 'Wczytywanie danych…';
   try {
-    const r = await fetch('data/data.json' + (force ? '?t=' + Date.now() : ''), { cache: force ? 'reload' : 'no-cache' });
+    pickInst();
+    const r = await fetch(INST.file + (force ? '?t=' + Date.now() : ''), { cache: force ? 'reload' : 'no-cache' });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const J = await r.json();
     rows = J.price.rows.map(([d, c]) => ({ d, c }));
@@ -485,6 +503,7 @@ async function loadData(force) {
   } finally { document.body.classList.remove('loading'); }
 }
 $('refresh').addEventListener('click', () => loadData(true));
+window.addEventListener('hashchange', () => { window.scrollTo(0, 0); loadData(false); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && rows) loadData(false); });
 loadData(false);
 
