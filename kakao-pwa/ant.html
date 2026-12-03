@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2b1810">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Kakao">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<title>Anthropic (ANT) – notowania</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#170f0b);--card:light-dark(#faf7f5,#21170f);--ink:light-dark(#22150e,#f3e9e1);--mute:light-dark(#6f5c50,#b5a194);
+ --line:light-dark(#e8dfd8,#3a2b21);--band:#2b1810;--bandink:#f6ece4;--bandmute:#cbb4a3;--s1:light-dark(#4a2a1a,#e9d3c0);--acc:#e5892b;--shade:light-dark(rgba(43,24,16,.06),rgba(246,236,228,.06))}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+h1,h2{line-height:1.1;text-wrap:balance;margin:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display",system-ui,sans-serif}
+h1{font-size:clamp(26px,4.2vw,44px);font-weight:700}h2{font-size:22px;font-weight:700;margin-bottom:12px}
+.band{padding:clamp(20px,4vw,48px) max(5vw,16px)}.wrap{max-width:1240px;margin:0 auto}
+.top{background:var(--band);color:var(--bandink);padding-top:max(clamp(24px,4vw,48px),calc(env(safe-area-inset-top) + 20px))}
+.meta{color:var(--bandmute);font-size:14px;margin:0 0 8px}
+.inav{display:flex;gap:6px;overflow-x:auto;margin:0 0 16px;padding-bottom:2px;scrollbar-width:none}.inav::-webkit-scrollbar{display:none}
+.inav a{flex:none;color:var(--bandink);text-decoration:none;font-size:14px;line-height:20px;padding:8px 14px;border:1px solid #5a4032;border-radius:999px}
+.inav a[aria-current=page]{background:var(--bandink);color:var(--band);border-color:var(--bandink);font-weight:600}
+.sbox{margin-top:16px;padding:14px 16px;border-radius:12px;background:#3a2318;font-size:15px}.sbox small{color:var(--bandmute);font-size:13px}
+.urow{display:flex;gap:12px;align-items:center;justify-content:space-between;margin-top:14px}.urow .meta{margin:0}
+button{font:500 15px -apple-system,system-ui,sans-serif;min-height:44px;padding:8px 16px;border-radius:8px;border:1px solid #5a4032;background:transparent;color:var(--bandink);cursor:pointer;flex:none}
+button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px 14px;margin-top:18px}
+.kpi{border-top:1px solid #5a4032;padding-top:8px}.kpi b{display:block;font-size:clamp(22px,3vw,30px);line-height:1.15;white-space:nowrap}.kpi>span{color:var(--bandmute);font-size:13px;line-height:1.35;display:block}.kpi>.lab{color:var(--bandink);margin-bottom:2px}.kpi b span{font-size:inherit}
+.up{color:#69db7c}.dn{color:#ff8787}
+.grid{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:clamp(20px,3vw,40px)}@media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--card);border-radius:12px;padding:clamp(16px,2.4vw,24px)}
+.fig{position:relative;min-height:300px}.fig.small{min-height:200px}.fig>svg{position:absolute;inset:0;width:100%;height:100%;touch-action:pan-y}
+.tip{position:absolute;pointer-events:none;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:13px;box-shadow:0 4px 14px rgba(0,0,0,.12);display:none;white-space:nowrap;z-index:2}
+.note{font-size:13px;color:var(--mute)}
+table{border-collapse:collapse;width:100%;font-size:15px}td{padding:8px 4px;border-bottom:1px solid var(--line)}td:last-child{text-align:right;white-space:nowrap}
+.disc{border-left:3px solid var(--acc);padding:10px 14px;background:var(--card);font-size:14px}
+.loading main,.loading .kpis{opacity:.35}
+@media(max-width:600px){h1{font-size:25px}.meta{font-size:13px}.kpi b{font-size:22px}.fig{min-height:250px}}
+</style>
+</head>
+<body class="loading">
+<header class="band top"><div class="wrap">
+ <nav class="inav" aria-label="Instrumenty"><a href="./#kakao" data-i="kakao">Kakao</a><a href="./#kawa">Kawa</a><a href="./#cukier">Cukier</a><a href="./#ropa">Ropa</a><a href="./#gaz">Gaz</a><a href="ant.html" aria-current="page">Anthropic</a></nav>
+ <p class="meta" id="meta">Anthropic, PBC · Nasdaq (ANT) · USD</p>
+ <h1 id="title">Anthropic – wczytywanie danych…</h1>
+ <div class="sbox" id="sbox"></div>
+ <div class="urow"><p class="meta" id="upd" aria-live="polite"></p><button id="refresh" type="button">Odśwież</button></div>
+ <div class="kpis" id="kpis"></div>
+</div></header>
+
+<main>
+<section class="band"><div class="wrap grid">
+ <div>
+  <h2>Ostatnie 5 dni, co godzinę</h2>
+  <div class="fig" id="f1"><svg id="c1" role="img" aria-label="Kurs ANT co godzinę w ostatnich 5 dniach"></svg><div class="tip" id="t1"></div></div>
+  <p class="note">Jaśniejsze tło – notowania przed i po sesji (4:00–9:30 i 16:00–20:00 czasu nowojorskiego). Dane z Yahoo Finance, mogą być opóźnione.</p>
+  <h2 style="margin-top:22px">Od debiutu (zamknięcia sesji)</h2>
+  <div class="fig small" id="f2"><svg id="c2" role="img" aria-label="Kurs zamknięcia ANT od debiutu"></svg><div class="tip" id="t2"></div></div>
+ </div>
+ <div>
+  <div class="card"><h2>Zakres wahań</h2><table id="rng"></table>
+   <p class="note" id="rngn" style="margin-bottom:0"></p></div>
+  <div class="card" style="margin-top:16px"><h2>Powiadomienia</h2>
+   <p style="margin-top:0">Aplikacja sprawdza kurs co godzinę, także przed i po sesji. Gdy zmiana względem poprzedniego zamknięcia przekroczy 5% (a potem 10%, 15%…), przyjdzie powiadomienie na iPhone'a – to samo, które działa dla sygnałów kakao.</p>
+   <p class="note" style="margin-bottom:0" id="alr"></p></div>
+  <div class="disc" style="margin-top:16px">Spółka jest notowana od niedawna, więc nie ma historii potrzebnej do zbudowania i przetestowania modelu prognozy ani sygnałów. Aplikacja pokazuje tylko notowania i typowy zakres wahań. To nie jest rekomendacja inwestycyjna.</div>
+ </div>
+</div></section>
+</main>
+<script src="ant.js"></script>
+<script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});</script>
+</body>
+</html>
