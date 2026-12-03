@@ -25,13 +25,13 @@ const iso = day => new Date(day * DAY).toISOString().slice(0, 10);
 
 let fetchImpl = globalThis.fetch;
 export function setFetch(f) { fetchImpl = f; }
-async function getJSON(url, tries = 3) {
+async function getJSON(url, tries = 3, text = false) {
   let err;
   for (let i = 0; i < tries; i++) {
     try {
       const r = await fetchImpl(url, { headers: { 'User-Agent': 'Mozilla/5.0 (kakao-app)', Accept: 'application/json' } });
       if (!r.ok) throw new Error(r.status + ' ' + url);
-      return await r.json();
+      return text ? await r.text() : await r.json();
     } catch (e) { err = e; await new Promise(s => setTimeout(s, 2000 * (i + 1))); }
   }
   throw err;
@@ -203,13 +203,34 @@ async function getDxy() {
   return { last: v[L - 1], ch1: v[L - 1] / v[L - 2] - 1, ch4: v[L - 1] / v[L - 5] - 1 };
 }
 async function getCot() {
-  const u = 'https://publicreporting.cftc.gov/resource/72hh-3qpy.json?$select=report_date_as_yyyy_mm_dd,m_money_positions_long_all,m_money_positions_short_all,open_interest_all&cftc_contract_market_code=073732&$where=report_date_as_yyyy_mm_dd%3E%3D%272010-01-01%27&$order=report_date_as_yyyy_mm_dd&$limit=5000';
-  const j = await getJSON(u), m = new Map();
+  const u = 'https://publicreporting.cftc.gov/resource/72hh-3qpy.json?$select=report_date_as_yyyy_mm_dd,m_money_positions_long_all,m_money_positions_short_all,prod_merc_positions_long,prod_merc_positions_short,swap_positions_long_all,swap__positions_short_all,open_interest_all&cftc_contract_market_code=073732&$where=report_date_as_yyyy_mm_dd%3E%3D%272010-01-01%27&$order=report_date_as_yyyy_mm_dd&$limit=5000';
+  const j = await getJSON(u), m = new Map(), ex = [];
   for (const e of j) {
-    const w = weekOf(dayOf(Date.parse(e.report_date_as_yyyy_mm_dd.slice(0, 10) + 'T00:00:00Z')));
-    m.set(w, Math.round((e.m_money_positions_long_all - e.m_money_positions_short_all) / e.open_interest_all * 1000) / 10);
+    const w = weekOf(dayOf(Date.parse(e.report_date_as_yyyy_mm_dd.slice(0, 10) + 'T00:00:00Z'))), oi = +e.open_interest_all;
+    m.set(w, Math.round((e.m_money_positions_long_all - e.m_money_positions_short_all) / oi * 1000) / 10);
+    ex.push({ date: e.report_date_as_yyyy_mm_dd.slice(0, 10), pm: (e.prod_merc_positions_long - e.prod_merc_positions_short) / oi * 100, sw: (e.swap_positions_long_all - e.swap__positions_short_all) / oi * 100, oi });
   }
+  m.extra = ex;
   return m;
+}
+// pozostałe grupy z raportu CFTC – pokazywane jako kontekst (w teście nie poprawiły sygnałów)
+function cotFactors(ex) {
+  if (!ex?.length || ex.length < 5) return {};
+  const a = ex[ex.length - 1], b = ex[ex.length - 5], r1 = v => Math.round(v * 10) / 10;
+  return { cftcDate: a.date, pm: { last: r1(a.pm), ch4: r1(a.pm - b.pm) }, sw: { last: r1(a.sw), ch4: r1(a.sw - b.sw) }, oi: { last: a.oi, ch4: Math.round((a.oi / b.oi - 1) * 1000) / 1000 } };
+}
+// El Niño / La Niña – indeks ONI (NOAA CPC), publikowany co miesiąc
+async function getOni() {
+  const t = await getJSON('https://www.cpc.ncep.noaa.gov/data/indices/oni.ascii.txt', 3, true);
+  const rows = t.trim().split('\n').slice(1).map(l => l.trim().split(/\s+/)).filter(r => r.length >= 4 && isFinite(+r[3]));
+  const [season, year, , anom] = rows[rows.length - 1], prev = rows[rows.length - 4];
+  return { season, year: +year, value: +anom, ch3: Math.round((+anom - +prev[3]) * 100) / 100 };
+}
+async function getGbp() {
+  const { rows } = await yahoo('GBPUSD=X', dayOf(Date.parse('2026-01-01')) - 400);
+  const weekly = new Map(); for (const e of rows) weekly.set(weekOf(e.day), e.c);
+  const v = [...weekly.values()], L = v.length;
+  return { last: v[L - 1], ch4: v[L - 1] / v[L - 5] - 1 };
 }
 async function getWeather(today) {
   const q = `latitude=${LOCS.lat}&longitude=${LOCS.lon}&timezone=GMT`;
@@ -238,6 +259,8 @@ export async function main() {
   const mm = await step('CFTC', getCot);
   if (px && mm) { const c = await step('model', async () => cotModel(px.weekly, mm, wNow)); if (c) out.cot = c; }
   const dx = await step('dolar', getDxy); if (dx) out.dxy = dx;
+  const on = await step('ENSO', getOni), gb = await step('funt', getGbp);
+  out.factors = { ...(prev.factors || {}), ...(mm ? cotFactors(mm.extra) : {}), ...(on ? { oni: on } : {}), ...(gb ? { gbp: gb } : {}) };
   const wx = await step('pogoda', () => getWeather(today)); if (wx) out.wx = wx;
   out.fresh = { price: !!px, cot: !!mm, dxy: !!dx, wx: !!wx };
   out.journal = journal(prev.journal, out.cot?.signal, out.price.rows, today);
