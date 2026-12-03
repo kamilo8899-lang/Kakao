@@ -1,0 +1,51 @@
+name: Aktualizacja danych
+
+on:
+  schedule:
+    - cron: '17 22 * * 1-5'   # dni robocze po zamknięciu sesji ICE (23:17 czasu polskiego zimą)
+    - cron: '17 9 * * 6'      # sobota rano – na wypadek opóźnionego raportu CFTC
+  workflow_dispatch:
+    inputs:
+      test_push:
+        description: 'Wyślij testowe powiadomienie na iPhone'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-data
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: kakao-pwa   # pliki aplikacji leżą w folderze kakao-pwa
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Pobierz dane i przelicz prognozę oraz sygnał
+        run: node scripts/update.mjs
+      - name: Zapisz zmiany
+        run: |
+          git config user.name "kakao-bot"
+          git config user.email "kakao-bot@users.noreply.github.com"
+          git add data/data.json
+          git diff --staged --quiet || git commit -m "Aktualizacja danych $(date -u +%Y-%m-%d)"
+          git push
+      - name: Powiadomienie o zmianie sygnału
+        env:
+          PUSH_SUBSCRIPTION: ${{ secrets.PUSH_SUBSCRIPTION }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          VAPID_SUBJECT: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/kakao-pwa/
+          TEST_PUSH: ${{ inputs.test_push }}
+        run: |
+          npm install --no-save --no-audit --no-fund web-push@3.6.7
+          node scripts/notify.mjs
