@@ -297,7 +297,9 @@ const pct2 = v => new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 2, min
 function renderSignal(SG) {
   if (!SG || !SG.next) { $('sbox').innerHTML = '<p>Sygnał modelu niedostępny – brak danych CFTC.</p>'; return; }
   const n = SG.next, c = SG.current, thr = SG.thr;
-  const why = n.pos ? `Odczyt modelu ${pct2(n.p)} na tydzień przekracza próg ±${pct2(thr).replace('+', '')}.` : `Odczyt modelu ${pct2(n.p)} na tydzień mieści się w progu ±${pct2(thr).replace('+', '')} – bez pozycji.`;
+  const why = n.prob != null
+    ? `Prawdopodobieństwo wzrostu w tygodniu: ${pc.format(n.prob)}. Sygnał KUP powstaje powyżej ${pc.format(0.5 + thr)}, SPRZEDAJ poniżej ${pc.format(0.5 - thr)}.`
+    : (n.pos ? `Odczyt modelu ${pct2(n.p)} na tydzień przekracza próg ±${pct2(thr).replace('+', '')}.` : `Odczyt modelu ${pct2(n.p)} na tydzień mieści się w progu ±${pct2(thr).replace('+', '')} – bez pozycji.`);
   $('sbox').innerHTML = `<span class="pill ${cls(n.label)}">${esc(n.label)}</span><p>Sygnał na tydzień od zamknięcia sesji ${esc(dPL(n.from))}. ${esc(why)}${c ? ` Obecnie: ${esc(c.label)} (od ${esc(dPL(c.from))}).` : ''}<br><small>Wynik modelu statystycznego, nie rekomendacja inwestycyjna.</small></p>`;
   const S = SG.stats;
   $('sstat').innerHTML = [[pct1(S.ann), 'średnio rocznie (kup i trzymaj: ' + pct1(S.annBH) + ')'], [pct1(S.mdd), 'największe obsunięcie'], [pc.format(S.hit), 'trafnych tygodni w pozycji'], [pc.format(S.inMarket), 'czasu w pozycji'], [String(S.trades), 'zmian pozycji w ' + S.from.slice(0, 4) + '–' + S.to.slice(0, 4)]]
@@ -309,7 +311,21 @@ function renderSignal(SG) {
   const items = ch.slice(-7).map(([w, p]) => [dPL(new Date((w * 7 + 1) * M.DAY).toISOString().slice(0, 10)), lab(p), 'test']);
   if (c) items.push([dPL(c.from), c.label, 'obecnie']); items.push([dPL(n.from), n.label, 'od najbliższego zamknięcia']);
   $('schg').innerHTML = items.reverse().map(([d, l, k]) => `<li><span>${esc(d)} <small class="note">${esc(k === 'test' ? '' : '· ' + k)}</small></span><span class="tag ${cls(l)}">${esc(l)}</span></li>`).join('');
-  drawCurve();
+  drawCurve(); renderJournal();
+}
+function renderJournal() {
+  const J = (FUND && FUND.journal) || []; if (!$('jlist')) return;
+  const done = J.filter(e => e.exit != null), pos = done.filter(e => e.pos), hits = pos.filter(e => e.hit).length;
+  const cum = done.reduce((a, e) => a * (1 + (e.ret || 0)), 1) - 1;
+  const pl = n => n === 1 ? 'pozycja' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'pozycje' : 'pozycji';
+  $('jsum').textContent = !J.length ? 'Dziennik zacznie się od najbliższego sygnału.'
+    : pos.length ? `Od ${dPL(J[0].from)}: ${pos.length} ${pl(pos.length)} rozliczonych, trafnych ${hits} (${pc.format(hits / pos.length)}), łączny wynik ${pct1(cum)}.`
+    : `Od ${dPL(J[0].from)}: rozliczonych tygodni ${done.length}, na razie bez pozycji. Wpisy rozliczają się tydzień po wejściu.`;
+  $('jlist').innerHTML = J.slice(-10).reverse().map(e => {
+    const st = e.exit != null ? `${nf.format(e.entry)} → ${nf.format(e.exit)} (${pct1(e.move)})${e.hit === true ? ' · trafny' : e.hit === false ? ' · chybiony' : ''}`
+      : e.entry != null ? `w trakcie · wejście ${nf.format(e.entry)}` : 'czeka na zamknięcie sesji';
+    return `<li><span>${esc(dPL(e.from))} <small class="note">· ${esc(st)}</small></span><span class="tag ${cls(e.label)}">${esc(e.label || '–')}</span></li>`;
+  }).join('');
 }
 const svg5 = $('c5'), tip5 = $('t5'); let g5 = null;
 function drawCurve() {
@@ -439,7 +455,7 @@ async function loadData(force) {
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const J = await r.json();
     rows = J.price.rows.map(([d, c]) => ({ d, c }));
-    FUND = { asof: fmtT(J.updated).slice(0, 10), cot: J.cot, dxy: J.dxy, wx: J.wx, fresh: J.fresh || {} };
+    FUND = { asof: fmtT(J.updated).slice(0, 10), cot: J.cot, dxy: J.dxy, wx: J.wx, fresh: J.fresh || {}, journal: J.journal || [] };
     note = 'notowania do ' + fmtT(J.price.asOf);
     render();
     const stale = Object.entries(FUND.fresh).filter(([, v]) => !v).map(([k]) => ({ price: 'notowania', cot: 'CFTC', dxy: 'dolar', wx: 'pogoda' }[k]));
