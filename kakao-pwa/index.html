@@ -115,9 +115,11 @@ details summary{cursor:pointer;font-weight:600;min-height:32px}
   <div id="syears"></div>
  </div>
  <div>
-  <div class="card"><h2>Ostatnie zmiany sygnału</h2><ul class="chg" id="schg"></ul></div>
+  <div class="card"><h2>Dziennik sygnałów</h2><p class="note" id="jsum" style="margin-top:0"></p><ul class="chg" id="jlist"></ul>
+   <p class="note" style="margin-bottom:0">Prawdziwa skuteczność od wdrożenia: każdy sygnał zapisywany na zamknięciu piątkowej sesji i rozliczany tydzień później (bez kosztów transakcji).</p></div>
+  <div class="card" style="margin-top:16px"><h2>Ostatnie zmiany sygnału</h2><ul class="chg" id="schg"></ul></div>
   <div class="card" style="margin-top:16px"><h2>Jak czytać sygnał</h2>
-   <p style="margin-top:0"><b>KUP</b> – model oczekuje wzrostu w kolejnym tygodniu wyraźnie większego niż zwykle. <b>SPRZEDAJ</b> – oczekuje spadku (pozycja na spadek). <b>CZEKAJ</b> – odczyt jest za słaby, model nie zajmuje pozycji. Sygnał zmienia się najwyżej raz w tygodniu; w teście pozycję otwierano na zamknięciu ostatniej sesji tygodnia i trzymano tydzień.</p>
+   <p style="margin-top:0"><b>KUP</b> – model ocenia prawdopodobieństwo wzrostu w kolejnym tygodniu wyraźnie powyżej 50%. <b>SPRZEDAJ</b> – wyraźnie poniżej 50% (pozycja na spadek). <b>CZEKAJ</b> – ocena zbyt bliska 50%, model nie zajmuje pozycji. Sygnał zmienia się najwyżej raz w tygodniu; w teście pozycję otwierano na zamknięciu ostatniej sesji tygodnia i trzymano tydzień.</p>
    <div class="disc">Sygnał pochodzi z modelu statystycznego i nie jest rekomendacją inwestycyjną ani poradą dostosowaną do Twojej sytuacji. Wyniki testu na danych historycznych nie gwarantują przyszłych wyników: test nie uwzględnia kosztu rolowania kontraktów, a progi wybrano spośród kilku sprawdzonych wariantów, co zwykle zawyża wynik. Kontrakty terminowe i CFD działają z dźwignią – strata może przekroczyć wpłacony depozyt.</div>
   </div>
  </div>
@@ -163,7 +165,7 @@ details summary{cursor:pointer;font-weight:600;min-height:32px}
 <section class="band" style="padding-top:0"><div class="wrap">
  <div style="max-width:760px">
   <h2>Metoda i źródła</h2>
-  <p style="margin-top:0">Kierunek prognozy pochodzi z modelu pozycji funduszy inwestycyjnych (raport CFTC „managed money”): netto, % otwartych kontraktów, jej zmiana w 4 tygodnie i odchylenie od średniej z 3 lat. Model to regresja grzbietowa na danych tygodniowych od 2013 r., prognozuje zmianę kursu w horyzoncie 1 i 2 tygodni; dla 3 i 7 sesji wartości są interpolowane. Szerokość przedziałów wynika ze zmienności EWMA (λ = 0,94), skalowanej tak, by w teście wstecznym przedział 80% obejmował ok. 80% faktycznych wyników.</p>
+  <p style="margin-top:0">Prognoza i sygnały opierają się na pozycjach funduszy inwestycyjnych (raport CFTC „managed money”): pozycji netto jako % otwartych kontraktów, jej zmianie w 4 tygodnie i odchyleniu od średniej z 3 lat. Prognozę kursu liczy regresja grzbietowa (horyzont 1 i 2 tygodni, dla 3 i 7 sesji wartości interpolowane), a sygnały – klasyfikator logistyczny oceniający prawdopodobieństwo wzrostu w kolejnym tygodniu. Oba modele uczone są na danych tygodniowych od 2013 r. Szerokość przedziałów wynika ze zmienności EWMA (λ = 0,94), skalowanej tak, by w teście wstecznym przedział 80% obejmował ok. 80% faktycznych wyników.</p>
   <div class="disc">Prognoza ma charakter orientacyjny i statystyczny. Dane aktualizują się automatycznie w dni robocze po zamknięciu sesji. Źródła: Yahoo Finance (notowania CC=F i indeks dolara), CFTC Commitments of Traders, Open-Meteo. Aplikacja nie stanowi rekomendacji inwestycyjnej.</div>
  </div>
 </div></section>
