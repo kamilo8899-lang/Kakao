@@ -1,4 +1,5 @@
-// Szybka aktualizacja (co godzinę): akcje Anthropic (ANT) z notowaniami przed i po sesji.
+// Szybka aktualizacja (co ok. 30–60 min): bieżące kursy surowców (data/live.json) oraz akcje Anthropic (ANT)
+// z notowaniami przed i po sesji. Modele i sygnały liczy raz dziennie update.mjs (z cen zamknięcia).
 // Powiadomienie, gdy zmiana względem poprzedniego zamknięcia przekroczy kolejny próg 5% (raz na próg dziennie).
 import { readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,11 +10,11 @@ const SYM = 'ANT', STEP = 0.05, DAY = 864e5;
 
 let fetchImpl = globalThis.fetch;
 export function setFetch(f) { fetchImpl = f; }
-async function chart(q) {
+async function chart(q, sym = SYM) {
   let err;
   for (const host of ['query1', 'query2']) for (let i = 0; i < 2; i++) {
     try {
-      const r = await fetchImpl(`https://${host}.finance.yahoo.com/v8/finance/chart/${SYM}?${q}`, { headers: { 'User-Agent': 'Mozilla/5.0 (kakao-app)' } });
+      const r = await fetchImpl(`https://${host}.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?${q}`, { headers: { 'User-Agent': 'Mozilla/5.0 (kakao-app)' } });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return (await r.json()).chart.result[0];
     } catch (e) { err = e; await new Promise(s => setTimeout(s, 1500)); }
@@ -23,7 +24,29 @@ async function chart(q) {
 const f2 = v => v.toFixed(2).replace('.', ',');
 export function sessionOf(t, gmt) { const m = (((t + gmt) % 86400) + 86400) % 86400 / 60; return m < 570 ? 'przed sesją' : m < 960 ? 'sesja' : 'po sesji'; }
 
+// bieżące kursy kontraktów (bez przeliczania modeli) – pokazywane w aplikacji jako „kurs bieżący”
+const LIVE = new URL('../data/live.json', import.meta.url);
+export const LIVE_SYMS = { kakao: 'CC=F', kawa: 'KC=F', cukier: 'SB=F', ropa: 'CL=F', gaz: 'NG=F' };
+export async function updateLive(now = Date.now()) {
+  let prev = {}; try { prev = JSON.parse(await readFile(LIVE, 'utf8')); } catch {}
+  const items = { ...(prev.items || {}) }; let changed = false;
+  for (const [id, sym] of Object.entries(LIVE_SYMS)) {
+    try {
+      const m = (await chart('range=1d&interval=15m', sym)).meta;
+      if (m.regularMarketPrice == null || !m.regularMarketTime) continue;
+      const it = { sym, price: m.regularMarketPrice, time: m.regularMarketTime, prev: m.chartPreviousClose ?? m.previousClose ?? null,
+        high: m.regularMarketDayHigh ?? null, low: m.regularMarketDayLow ?? null };
+      const was = items[id];
+      if (!was || was.time !== it.time || was.price !== it.price) { items[id] = it; changed = true; }
+    } catch (e) { console.error('live', id, e.message); }
+  }
+  if (!changed) { console.log('Kursy bieżące bez zmian'); return; }
+  await writeFile(LIVE, JSON.stringify({ updated: new Date(now).toISOString(), items }));
+  console.log('Zapisano live.json', Object.fromEntries(Object.entries(items).map(([k, v]) => [k, v.price])));
+}
+
 export async function main(now = Date.now()) {
+  await updateLive(now).catch(e => console.error('live', e.message));
   let prev = {}; try { prev = JSON.parse(await readFile(OUT, 'utf8')); } catch {}
   const d = await chart('range=6mo&interval=1d'), h = await chart('range=5d&interval=60m&includePrePost=true');
   const m = d.meta, gmt = m.gmtoffset ?? -18000;
