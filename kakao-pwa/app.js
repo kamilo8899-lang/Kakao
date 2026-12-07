@@ -499,13 +499,31 @@ async function loadData(force) {
     FUND = { asof: fmtT(J.updated).slice(0, 10), cot: J.cot, dxy: J.dxy, wx: J.wx, fresh: J.fresh || {}, journal: J.journal || [], factors: J.factors || {} };
     note = 'notowania do ' + fmtT(J.price.asOf);
     render();
+    renderLive(force, J.price.asOf);
     const stale = Object.entries(FUND.fresh).filter(([, v]) => !v).map(([k]) => ({ price: 'notowania', cot: 'CFTC', dxy: 'dolar', wx: 'pogoda' }[k]));
     $('upd').textContent = 'Aktualizacja: ' + fmtT(J.updated) + (stale.length ? ' · z poprzedniej aktualizacji: ' + stale.join(', ') : '') + (navigator.onLine === false ? ' · tryb offline' : '');
   } catch (e) {
     $('upd').textContent = 'Nie udało się wczytać danych (' + e.message + '). Sprawdź połączenie i spróbuj ponownie.';
   } finally { document.body.classList.remove('loading'); }
 }
-$('refresh').addEventListener('click', () => loadData(true));
+// kurs bieżący (co ok. 30–60 min z data/live.json) – modele i sygnały liczone są z cen zamknięcia
+async function renderLive(force, asOf) {
+  const el = $('live'); if (!el) return;
+  try {
+    const L = await fetch('data/live.json' + (force ? '?t=' + Date.now() : ''), { cache: force ? 'reload' : 'no-cache' }).then(r => (r.ok ? r.json() : null));
+    const it = L && L.items && L.items[INST.id];
+    if (!it || it.time * 1000 <= Date.parse(asOf)) { el.hidden = true; return; }
+    const ch = it.prev ? (it.price / it.prev - 1) * 100 : null;
+    el.innerHTML = `<b>Kurs bieżący: ${nf.format(it.price)} ${esc(INST.unit)}</b>${ch != null ? ` <span class="${ch >= 0 ? 'up' : 'dn'}">${esc(pf.format(ch))}% od poprzedniego zamknięcia</span>` : ''}<br><small>Notowanie z ${esc(fmtT(new Date(it.time * 1000).toISOString()))}. Prognoza i sygnały liczone są z cen zamknięcia, raz dziennie po sesji.</small>`;
+    el.hidden = false;
+  } catch { el.hidden = true; }
+}
+$('refresh').addEventListener('click', async () => {
+  const b = $('refresh'); b.disabled = true; b.textContent = 'Sprawdzam…';
+  await loadData(true);
+  b.disabled = false; b.textContent = 'Odśwież';
+  $('upd').textContent += ' · sprawdzono ' + new Date().toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+});
 window.addEventListener('hashchange', () => { window.scrollTo(0, 0); loadData(false); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && rows) loadData(false); });
 loadData(false);
