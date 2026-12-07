@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2b1810">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Kakao">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<title>Okazje – surowce i spółki GPW</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#170f0b);--card:light-dark(#faf7f5,#21170f);--ink:light-dark(#22150e,#f3e9e1);--mute:light-dark(#6f5c50,#b5a194);
+ --line:light-dark(#e8dfd8,#3a2b21);--band:#2b1810;--bandink:#f6ece4;--bandmute:#cbb4a3;--s1:light-dark(#4a2a1a,#e9d3c0);--acc:#e5892b;--shade:light-dark(rgba(43,24,16,.06),rgba(246,236,228,.06))}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+h1,h2{line-height:1.1;text-wrap:balance;margin:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display",system-ui,sans-serif}
+h1{font-size:clamp(26px,4.2vw,44px);font-weight:700}h2{font-size:22px;font-weight:700;margin-bottom:12px}
+.band{padding:clamp(20px,4vw,48px) max(5vw,16px)}.wrap{max-width:1240px;margin:0 auto}
+.top{background:var(--band);color:var(--bandink);padding-top:max(clamp(24px,4vw,48px),calc(env(safe-area-inset-top) + 20px))}
+.meta{color:var(--bandmute);font-size:14px;margin:0 0 8px}
+.hero{display:block;width:100%;height:clamp(96px,12vw,140px);margin:0 0 16px;border-radius:12px;background:linear-gradient(180deg,#341e13,#24140c)}.apphead{margin:0 0 14px;padding-top:8px;font-size:18px;font-weight:600;line-height:1.3;color:var(--bandink)}.inav{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 20px}
+.inav a{flex:none;color:var(--bandink);text-decoration:none;font-size:14px;line-height:20px;padding:11px 16px;border:1px solid #5a4032;border-radius:999px;touch-action:manipulation;-webkit-tap-highlight-color:rgba(246,236,228,.25)}
+.inav a[aria-current=page]{background:var(--bandink);color:var(--band);border-color:var(--bandink);font-weight:600}
+.sbox{margin-top:16px;padding:14px 16px;border-radius:12px;background:#3a2318;font-size:15px}.sbox small{color:var(--bandmute);font-size:13px}
+.urow{display:flex;gap:12px;align-items:center;justify-content:space-between;margin-top:14px}.urow .meta{margin:0}
+button{font:500 15px -apple-system,system-ui,sans-serif;min-height:44px;padding:8px 16px;border-radius:8px;border:1px solid #5a4032;background:transparent;color:var(--bandink);cursor:pointer;flex:none}
+button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px 14px;margin-top:18px}
+.kpi{border-top:1px solid #5a4032;padding-top:8px}.kpi b{display:block;font-size:clamp(22px,3vw,30px);line-height:1.15;white-space:nowrap}.kpi>span{color:var(--bandmute);font-size:13px;line-height:1.35;display:block}.kpi>.lab{color:var(--bandink);margin-bottom:2px}.kpi b span{font-size:inherit}
+.up{color:#69db7c}.dn{color:#ff8787}
+.grid{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:clamp(20px,3vw,40px)}@media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--card);border-radius:12px;padding:clamp(16px,2.4vw,24px)}
+.fig{position:relative;min-height:300px}.fig.small{min-height:200px}.fig>svg{position:absolute;inset:0;width:100%;height:100%;touch-action:pan-y}
+.tip{position:absolute;pointer-events:none;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:13px;box-shadow:0 4px 14px rgba(0,0,0,.12);display:none;white-space:nowrap;z-index:2}
+.note{font-size:13px;color:var(--mute)}
+table{border-collapse:collapse;width:100%;font-size:15px}td{padding:8px 4px;border-bottom:1px solid var(--line)}td:last-child{text-align:right;white-space:nowrap}
+.disc{border-left:3px solid var(--acc);padding:10px 14px;background:var(--card);font-size:14px}
+.loading main,.loading .kpis{opacity:.35}
+@media(max-width:600px){h1{font-size:25px}.meta{font-size:13px}.kpi b{font-size:22px}.fig{min-height:250px}}
+
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px}.tabs button{color:var(--ink);border-color:var(--line);min-height:40px;padding:6px 14px;font-size:14px}.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.list{list-style:none;margin:0;padding:0}.item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.item h3{margin:0;font-size:17px;line-height:1.3}.item .r{text-align:right;white-space:nowrap;font-size:15px}.item p{grid-column:1/-1;margin:0;font-size:14px;color:var(--mute)}
+.tag{display:inline-block;font-size:13px;font-weight:600;padding:2px 8px;border-radius:999px;margin-right:6px;vertical-align:1px}
+.tag.p{background:light-dark(#d3f9d8,#1f3b26);color:light-dark(#1b5e20,#8ce99a)}.tag.m{background:light-dark(#ffe3e3,#4a1f1f);color:light-dark(#a51111,#ffa8a8)}.tag.n{background:var(--line);color:var(--ink)}
+.v{font-size:12px;font-weight:600;padding:1px 7px;border-radius:999px;border:1px solid var(--line);color:var(--mute);white-space:nowrap}.v.good{border-color:#2b8a3e;color:light-dark(#2b8a3e,#8ce99a)}.v.bad{border-color:#c92a2a;color:light-dark(#c92a2a,#ffa8a8)}
+.empty{padding:14px 0;color:var(--mute);font-size:15px}
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}th{font-size:13px;color:var(--mute);font-weight:600;text-align:right;padding:6px 4px;border-bottom:1px solid var(--line);white-space:nowrap;cursor:pointer;user-select:none}th:first-child{text-align:left}
+#tbl td{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}#tbl td:first-child{text-align:left;white-space:normal}
+.pos{color:light-dark(#2b8a3e,#69db7c)}.neg{color:light-dark(#c92a2a,#ff8787)}
+section+section{padding-top:0}
+</style>
+</head>
+<body class="loading">
+<header class="band top"><div class="wrap">
+ <svg class="hero" viewBox="0 0 480 110" preserveAspectRatio="none" aria-hidden="true" focusable="false"><defs><linearGradient id="hg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e5892b" stop-opacity=".28"/><stop offset="1" stop-color="#e5892b" stop-opacity="0"/></linearGradient></defs><line x1="0" x2="480" y1="30" y2="30" stroke="#f6ece4" stroke-opacity=".08" vector-effect="non-scaling-stroke"/><line x1="0" x2="480" y1="55" y2="55" stroke="#f6ece4" stroke-opacity=".08" vector-effect="non-scaling-stroke"/><line x1="0" x2="480" y1="80" y2="80" stroke="#f6ece4" stroke-opacity=".08" vector-effect="non-scaling-stroke"/><path d="M9.2,110 L9.2,89.5 L27.7,90.4 L46.2,89.1 L64.6,90.1 L83.1,88.4 L101.5,86.8 L120.0,85.6 L138.5,84.8 L156.9,81.9 L175.4,80.8 L193.8,81.2 L212.3,80.6 L230.8,75.7 L249.2,72.9 L267.7,70.6 L286.2,67.7 L304.6,62.3 L323.1,61.4 L341.5,57.3 L360.0,52.2 L378.5,44.7 L396.9,40.3 L415.4,35.5 L433.8,32.8 L452.3,30.3 L470.8,27.3 L470.8,110 Z" fill="url(#hg)"/><line x1="9.2" x2="9.2" y1="81.4" y2="93.4" stroke="#e8705f" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="4.7" y="82.9" width="9" height="6.6" fill="#e8705f"/><line x1="27.7" x2="27.7" y1="84.4" y2="91.5" stroke="#e8705f" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="23.2" y="89.5" width="9" height="2.0" fill="#e8705f"/><line x1="46.2" x2="46.2" y1="82.1" y2="96.0" stroke="#4cbb6c" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="41.7" y="86.4" width="9" height="4.9" fill="#4cbb6c"/><line x1="64.6" x2="64.6" y1="83.6" y2="95.3" stroke="#e8705f" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="60.1" y="86.4" width="9" height="7.1" fill="#e8705f"/><line x1="83.1" x2="83.1" y1="77.5" y2="93.8" stroke="#4cbb6c" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="78.6" y="81.3" width="9" height="12.1" fill="#4cbb6c"/><line x1="101.5" x2="101.5" y1="71.4" y2="82.6" stroke="#e8705f" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="97.0" y="81.3" width="9" height="2.0" fill="#e8705f"/><line x1="120.0" x2="120.0" y1="77.1" y2="85.5" stroke="#e8705f" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="115.5" y="81.5" width="9" height="3.6" fill="#e8705f"/><line x1="138.5" x2="138.5" y1="81.1" y2="85.4" stroke="#4cbb6c" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="134.0" y="82.5" width="9" height="2.7" fill="#4cbb6c"/><line x1="156.9" x2="156.9" y1="76.2" y2="86.7" stroke="#4cbb6c" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="152.4" y="78.9" width="9" height="3.5" fill="#4cbb6c"/><line x1="175.4" x2="175.4" y1="68.9" y2="81.6" stroke="#4cbb6c" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="170.9" y="75.8" width="9" height="3.1" fill="#4cbb6c"/><line x1="193.8" x2="193.8" y1="75.1" y2="89.4" stroke="#e8705f" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="189.3" y="75.8" width="9" height="7.9" fill="#e8705f"/><line x1="212.3" x2="212.3" y1="79.0" y2="84.5" stroke="#4cbb6c" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="207.8" y="82.0" width="9" height="2.0" fill="#4cbb6c"/><line x1="230.8" x2="230.8" y1="57.8" y2="85.3" stroke="#4cbb6c" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="226.3" y="58.0" width="9" height="24.1" fill="#4cbb6c"/><line x1="249.2" x2="249.2" y1="56.8" y2="67.8" stroke="#e8705f" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="244.7" y="58.0" width="9" height="7.3" fill="#e8705f"/><line x1="267.7" x2="267.7" y1="62.7" y2="65.6" stroke="#4cbb6c" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="263.2" y="64.2" width="9" height="2.0" fill="#4cbb6c"/><line x1="286.2" x2="286.2" y1="62.0" y2="72.4" stroke="#e8705f" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="281.7" y="64.2" width="9" height="5.1" fill="#e8705f"/><line x1="304.6" x2="304.6" y1="53.0" y2="71.9" stroke="#4cbb6c" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="300.1" y="54.9" width="9" height="14.4" fill="#4cbb6c"/><line x1="323.1" x2="323.1" y1="49.5" y2="57.2" stroke="#4cbb6c" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="318.6" y="53.2" width="9" height="2.0" fill="#4cbb6c"/><line x1="341.5" x2="341.5" y1="44.3" y2="58.1" stroke="#4cbb6c" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="337.0" y="44.7" width="9" height="8.5" fill="#4cbb6c"/><line x1="360.0" x2="360.0" y1="38.3" y2="47.8" stroke="#4cbb6c" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="355.5" y="38.8" width="9" height="5.9" fill="#4cbb6c"/><line x1="378.5" x2="378.5" y1="30.1" y2="45.2" stroke="#4cbb6c" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="374.0" y="31.9" width="9" height="6.9" fill="#4cbb6c"/><line x1="396.9" x2="396.9" y1="29.8" y2="34.8" stroke="#e8705f" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="392.4" y="31.9" width="9" height="2.0" fill="#e8705f"/><line x1="415.4" x2="415.4" y1="28.4" y2="33.5" stroke="#4cbb6c" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="410.9" y="29.2" width="9" height="3.6" fill="#4cbb6c"/><line x1="433.8" x2="433.8" y1="25.2" y2="33.1" stroke="#e8705f" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="429.3" y="29.2" width="9" height="2.4" fill="#e8705f"/><line x1="452.3" x2="452.3" y1="20.0" y2="35.3" stroke="#4cbb6c" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="447.8" y="25.8" width="9" height="5.7" fill="#4cbb6c"/><line x1="470.8" x2="470.8" y1="14.0" y2="28.5" stroke="#4cbb6c" stroke-width="1.5" vector-effect="non-scaling-stroke"/><rect x="466.3" y="17.0" width="9" height="8.8" fill="#4cbb6c"/><polyline points="9.2,89.5 27.7,90.4 46.2,89.1 64.6,90.1 83.1,88.4 101.5,86.8 120.0,85.6 138.5,84.8 156.9,81.9 175.4,80.8 193.8,81.2 212.3,80.6 230.8,75.7 249.2,72.9 267.7,70.6 286.2,67.7 304.6,62.3 323.1,61.4 341.5,57.3 360.0,52.2 378.5,44.7 396.9,40.3 415.4,35.5 433.8,32.8 452.3,30.3 470.8,27.3" fill="none" stroke="#e5892b" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>
+ <p class="apphead">Notowania i prognozy</p>
+ <nav class="inav" aria-label="Instrumenty"><a href="./#kakao">Kakao</a><a href="./#kawa">Kawa</a><a href="./#cukier">Cukier</a><a href="./#ropa">Ropa</a><a href="./#gaz">Gaz</a><a href="ant.html">Anthropic</a><a href="okazje.html" aria-current="page">Okazje</a></nav>
+ <p class="meta" id="meta">21 surowców i 29 dużych spółek z GPW · przegląd raz dziennie po sesji</p>
+ <h1 id="title">Okazje – wczytywanie danych…</h1>
+ <div class="sbox" id="sbox">Lista sytuacji wartych uwagi. Nie jest to rekomendacja inwestycyjna – decyzję podejmujesz samodzielnie.</div>
+ <div class="urow"><p class="meta" id="upd" aria-live="polite"></p><button id="refresh" type="button">Odśwież</button></div>
+</div></header>
+
+<main>
+<section class="band"><div class="wrap grid">
+ <div>
+  <h2>Sygnały sprawdzone w teście</h2>
+  <ul class="list" id="tested"></ul>
+  <p class="note">Tylko modele, które w teście na danych z lat 2018–2026 dały wynik lepszy od przypadku i od zwykłego trzymania. Obecnie spełnia to model kakao (pozycje funduszy).</p>
+ </div>
+ <div class="card">
+  <h2>Sygnały eksperymentalne</h2>
+  <ul class="list" id="exper"></ul>
+  <p class="note" style="margin-bottom:0">Reguły dobrane do pojedynczych surowców; w teście nie wykazały wiarygodnej przewagi.</p>
+ </div>
+</div></section>
+
+<section class="band"><div class="wrap">
+ <h2>Ustawienia techniczne – ostatnie 3 sesje</h2>
+ <p class="note" style="margin-top:-4px">Bez potwierdzonej skuteczności. Przy każdym podano, co działo się w kolejnych 20 sesjach po podobnych sytuacjach od 2015 r. (osobno dla surowców i akcji).</p>
+ <div class="tabs" role="group" aria-label="Grupa"><button type="button" data-g="all" aria-pressed="true">Wszystkie</button><button type="button" data-g="akcje" aria-pressed="false">Spółki GPW</button><button type="button" data-g="surowce" aria-pressed="false">Surowce</button><button type="button" data-g="up" aria-pressed="false">Tylko wzrostowe</button></div>
+ <ul class="list" id="setups"></ul>
+</div></section>
+
+<section class="band"><div class="wrap">
+ <h2>Przegląd rynku</h2>
+ <div class="tabs" role="group" aria-label="Grupa w tabeli"><button type="button" data-t="akcje" aria-pressed="true">Spółki GPW</button><button type="button" data-t="surowce" aria-pressed="false">Surowce</button></div>
+ <div class="scroll"><table id="tbl"></table></div>
+ <p class="note">Stuknij nagłówek kolumny, aby posortować. Trend: kurs powyżej średniej z 26 tygodni. RSI powyżej 70 – rynek wykupiony, poniżej 30 – wyprzedany. Ceny akcji z Yahoo Finance mogą być opóźnione; zmiany liczone z kursów skorygowanych o dywidendy.</p>
+</div></section>
+
+<section class="band"><div class="wrap grid">
+ <div>
+  <h2>Co pokazały testy</h2>
+  <p style="margin-top:0" id="tests"></p>
+  <p>Dla 21 surowców sprawdzono 36 reguł (trend, pozycje funduszy, powrót do średniej, ranking najsilniejszych) – żadna, stosowana do całej grupy, nie dała wyniku lepszego niż przypadek ani niż trzymanie koszyka surowców.</p>
+ </div>
+ <div>
+  <div class="disc">Okazje to wynik automatycznego przeglądu danych i modeli statystycznych. Nie są rekomendacją inwestycyjną ani poradą dostosowaną do Twojej sytuacji. Wyniki z przeszłości nie gwarantują przyszłych. Kontrakty terminowe i CFD działają z dźwignią – strata może przekroczyć wpłacony depozyt.</div>
+ </div>
+</div></section>
+</main>
+<script src="okazje.js"></script>
+<script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});</script>
+</body>
+</html>
