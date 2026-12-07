@@ -497,7 +497,7 @@ async function loadData(force) {
     const J = await r.json();
     rows = J.price.rows.map(([d, c]) => ({ d, c }));
     FUND = { asof: fmtT(J.updated).slice(0, 10), cot: J.cot, dxy: J.dxy, wx: J.wx, fresh: J.fresh || {}, journal: J.journal || [], factors: J.factors || {} };
-    note = 'notowania do ' + fmtT(J.price.asOf);
+    note = 'notowania do ' + fmtT(J.price.asOf) + (J.price.roll ? ' · kontrakt ' + J.price.roll.name : '');
     render();
     renderLive(force, J.price.asOf);
     const stale = Object.entries(FUND.fresh).filter(([, v]) => !v).map(([k]) => ({ price: 'notowania', cot: 'CFTC', dxy: 'dolar', wx: 'pogoda' }[k]));
