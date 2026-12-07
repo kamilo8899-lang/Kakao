@@ -66,11 +66,16 @@ async function load(force) {
     const r = await fetch('data/ant.json' + (force ? '?t=' + Date.now() : ''), { cache: force ? 'reload' : 'no-cache' });
     if (!r.ok) throw new Error(r.status === 404 ? 'dane pojawią się po pierwszej aktualizacji' : 'HTTP ' + r.status);
     J = await r.json(); render();
-    $('upd').textContent = 'Aktualizacja: ' + new Date(J.updated).toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Warsaw' }) + ' · co godzinę';
+    $('upd').textContent = 'Aktualizacja: ' + new Date(J.updated).toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Warsaw' }) + ' · sprawdzane co ok. 30–60 min';
   } catch (e) { $('upd').textContent = 'Nie udało się wczytać danych (' + e.message + ').'; }
   finally { document.body.classList.remove('loading'); }
 }
-$('refresh').addEventListener('click', () => load(true));
+$('refresh').addEventListener('click', async () => {
+  const b = $('refresh'); b.disabled = true; b.textContent = 'Sprawdzam…';
+  await load(true);
+  b.disabled = false; b.textContent = 'Odśwież';
+  $('upd').textContent += ' · sprawdzono ' + new Date().toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+});
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && J) load(false); });
 load(false);
 }
