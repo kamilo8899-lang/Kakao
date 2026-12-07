@@ -33,6 +33,9 @@ jobs:
           node-version: '20'
       - name: Pobierz dane i przelicz prognozę oraz sygnał
         run: node scripts/update.mjs
+      - name: Skaner okazji (surowce i spółki GPW)
+        continue-on-error: true
+        run: node scripts/scan.mjs
       - name: Zapisz zmiany
         run: |
           git config user.name "kakao-bot"
