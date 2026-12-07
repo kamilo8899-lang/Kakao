@@ -27,14 +27,28 @@ export function sessionOf(t, gmt) { const m = (((t + gmt) % 86400) + 86400) % 86
 // bieżące kursy kontraktów (bez przeliczania modeli) – pokazywane w aplikacji jako „kurs bieżący”
 const LIVE = new URL('../data/live.json', import.meta.url);
 export const LIVE_SYMS = { kakao: 'CC=F', kawa: 'KC=F', cukier: 'SB=F', ropa: 'CL=F', gaz: 'NG=F' };
+const LIVE_CONTRACTS = { 'CC=F': ['HKNUZ', '.NYB'], 'KC=F': ['HKNUZ', '.NYB'], 'SB=F': ['HKNV', '.NYB'] };
+export function liveCandidates(sym, day, n = 3) {
+  const c = LIVE_CONTRACTS[sym]; if (!c) return [];
+  const d = new Date(day * DAY), out = []; let y = d.getUTCFullYear(), m = d.getUTCMonth();
+  for (let k = 0; k < 24 && out.length < n; k++, m++) { if (m > 11) { m = 0; y++; } if (c[0].includes('FGHJKMNQUVXZ'[m])) out.push(sym.slice(0, 2) + 'FGHJKMNQUVXZ'[m] + String(y % 100).padStart(2, '0') + c[1]); }
+  return out;
+}
 export async function updateLive(now = Date.now()) {
   let prev = {}; try { prev = JSON.parse(await readFile(LIVE, 'utf8')); } catch {}
   const items = { ...(prev.items || {}) }; let changed = false;
   for (const [id, sym] of Object.entries(LIVE_SYMS)) {
     try {
-      const m = (await chart('range=1d&interval=15m', sym)).meta;
-      if (m.regularMarketPrice == null || !m.regularMarketTime) continue;
-      const it = { sym, price: m.regularMarketPrice, time: m.regularMarketTime, prev: m.chartPreviousClose ?? m.previousClose ?? null,
+      // kontrakt z największym obrotem w ostatnich dniach (kontrakt „ciągły” w okresie dostawy prawie nie ma obrotu)
+      let best = null;
+      for (const cs of [sym, ...liveCandidates(sym, Math.floor(now / DAY))]) {
+        try { const r = await chart('range=5d&interval=1d', cs), q = r.indicators?.quote?.[0] || {}, vol = (q.volume || []).reduce((a, v) => a + (v || 0), 0);
+          if (r.meta?.regularMarketPrice != null && (!best || vol > best.vol)) best = { cs, r, vol }; } catch {}
+      }
+      if (!best) continue;
+      const m = best.r.meta, q = best.r.indicators.quote[0], dOf = t => Math.floor((t + (m.gmtoffset ?? -18000)) / 86400);
+      const closes = best.r.timestamp.map((t, i) => [dOf(t), q.close[i]]).filter(e => e[1] != null && e[0] < dOf(m.regularMarketTime));
+      const it = { sym: best.cs, name: m.shortName || best.cs, price: m.regularMarketPrice, time: m.regularMarketTime, prev: closes.length ? closes.at(-1)[1] : null,
         high: m.regularMarketDayHigh ?? null, low: m.regularMarketDayLow ?? null };
       const was = items[id];
       if (!was || was.time !== it.time || was.price !== it.price) { items[id] = it; changed = true; }
