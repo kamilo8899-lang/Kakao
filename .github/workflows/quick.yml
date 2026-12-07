@@ -1,9 +1,10 @@
-name: Szybka aktualizacja (Anthropic)
+name: Szybka aktualizacja (kursy bieżące i Anthropic)
 
 on:
   schedule:
-    - cron: '23 * * * 1-5'   # co godzinę w dni robocze (notowania przed sesją, w trakcie i po sesji)
-    - cron: '23 0,1 * * 6'   # koniec notowań po sesji w piątek (czas UTC)
+    - cron: '7,37 * * * 1-5'   # co 30 min w dni robocze (GitHub część uruchomień opóźnia lub pomija)
+    - cron: '7,37 0,1 * * 6'   # koniec notowań po sesji w piątek (czas UTC)
+    - cron: '7,37 23 * * 0'    # niedzielne otwarcie notowań ropy i gazu
   workflow_dispatch: {}
 
 permissions:
@@ -26,15 +27,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: Pobierz notowania ANT
+      - name: Pobierz kursy bieżące i notowania ANT
         run: node scripts/quick.mjs
       - name: Zapisz zmiany
         run: |
           git config user.name "kakao-bot"
           git config user.email "kakao-bot@users.noreply.github.com"
-          git add data/ant.json
+          git add data/
           if ! git diff --staged --quiet; then
-            git commit -m "ANT $(date -u +%Y-%m-%d\ %H:%M)"
+            git commit -m "Kursy $(date -u +%Y-%m-%d\ %H:%M)"
             git pull --rebase
             git push
           fi
