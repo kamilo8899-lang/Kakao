@@ -58,8 +58,9 @@ function candidates(sym, day, n = 3) {
 // seria cen surowca: przy rzetelnym obrocie pomijamy sesje rolowania; gdy kontrakt ciągły jest w dostawie – przejście na aktywny
 async function commoditySeries(sym) {
   const { meta, rows } = await yahoo(sym, dayOf(Date.parse(FROM)));
-  const recent = rows.slice(-500), share = recent.filter(e => e.v >= MIN_VOL).length / Math.max(1, recent.length);
-  if (share < 0.7) return { rows: rows.map(e => ({ ...e, a: e.c })), meta, note: null };
+  // instrumenty bez wiarygodnego obrotu w Yahoo (np. metale) – wszystkie notowania; pozostałe – tylko sesje z obrotem
+  const vols = rows.slice(-250).map(e => e.v || 0).sort((a, b) => a - b), med = vols[Math.floor(vols.length / 2)] || 0;
+  if (med < MIN_VOL) return { rows: rows.map(e => ({ ...e, a: e.c })), meta, note: null };
   let liquid = rows.filter(e => e.v >= MIN_VOL), note = null;
   if (rows.at(-1).day - liquid.at(-1).day > 3) {
     let best = null;
