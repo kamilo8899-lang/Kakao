@@ -234,7 +234,7 @@ export function journal(prevJ, sg, rows, today) {
   const closeOn = d => { let c = null; for (const [x, v] of rows) if (x <= d) c = v; return c; };
   for (const e of J) {
     const fd = dayOf(Date.parse(e.from));
-    if (lastDay >= fd && (e.entry == null || today <= fd)) e.entry = closeOn(fd); // w dniu wejścia kurs może się jeszcze zmienić
+    if (lastDay >= fd && e.exit == null) e.entry = closeOn(fd); // do rozliczenia z tej samej serii cen (także po zmianie kontraktu)
     if (e.entry != null && lastDay >= fd + 7 && (e.exit == null || today <= fd + 7)) {
       e.exit = closeOn(fd + 7); e.exitDate = iso(fd + 7); e.move = +(e.exit / e.entry - 1).toFixed(5);
       e.ret = +(e.pos * e.move).toFixed(5); e.hit = e.pos ? e.pos * e.move > 0 : null;
@@ -244,13 +244,43 @@ export function journal(prevJ, sg, rows, today) {
 }
 
 // ---------- źródła ----------
+// Kontrakty „ciągłe” Yahoo (np. CC=F) w okresie dostawy prawie nie mają obrotu – wtedy dane się urywają
+// (sesje z obrotem < MIN_VOL są pomijane). Przechodzimy wówczas na najbardziej aktywny z kolejnych kontraktów
+// i korygujemy wcześniejsze ceny o stosunek cen obu kontraktów z ostatniego wspólnego dnia (zmiany % bez zmian).
+const CONTRACTS = { CC: ['HKNUZ', '.NYB'], KC: ['HKNUZ', '.NYB'], SB: ['HKNV', '.NYB'], CL: ['FGHJKMNQUVXZ', '.NYM'], NG: ['FGHJKMNQUVXZ', '.NYM'] };
+const MCODE = 'FGHJKMNQUVXZ';
+export function contractCandidates(sym, day, n = 3) {
+  const c = CONTRACTS[sym.slice(0, 2)]; if (!c) return [];
+  const d = new Date(day * DAY), out = []; let y = d.getUTCFullYear(), m = d.getUTCMonth();
+  for (let k = 0; k < 24 && out.length < n; k++, m++) { if (m > 11) { m = 0; y++; } if (c[0].includes(MCODE[m])) out.push(sym.slice(0, 2) + MCODE[m] + String(y % 100).padStart(2, '0') + c[1]); }
+  return out;
+}
+async function activeContract(sym, fromDay) {
+  let best = null;
+  for (const cs of contractCandidates(sym, fromDay)) {
+    try { const r = await yahoo(cs, fromDay - 60), vol = r.rows.slice(-5).reduce((a, e) => a + (e.v || 0), 0);
+      if (vol >= MIN_VOL && (!best || vol > best.vol)) best = { sym: cs, vol, ...r }; } catch {}
+  }
+  return best;
+}
 async function getPrices(sym = 'CC=F', dec = 0) {
   const rnd = v => +v.toFixed(dec);
   const { meta, rows } = await yahoo(sym, dayOf(Date.parse('2010-01-01')));
-  const liquid = rows.filter(e => e.v >= MIN_VOL);
+  let liquid = rows.filter(e => e.v >= MIN_VOL), asOf = meta.regularMarketTime, roll = null;
+  if (rows.length && liquid.length && rows.at(-1).day - liquid.at(-1).day > 3) {
+    const nx = await activeContract(sym, liquid.at(-1).day);
+    const oldBy = new Map(liquid.map(e => [e.day, e.c])), ov = nx && nx.rows.filter(e => oldBy.has(e.day)).at(-1);
+    if (ov) {
+      const k = ov.c / oldBy.get(ov.day);
+      liquid = [...liquid.filter(e => e.day <= ov.day).map(e => ({ ...e, c: e.c * k })), ...nx.rows.filter(e => e.day > ov.day)];
+      asOf = nx.meta.regularMarketTime || asOf;
+      roll = { symbol: nx.sym, name: nx.meta.shortName || nx.sym, from: iso(ov.day), factor: +k.toFixed(5) };
+      console.log(sym + ': kontrakt ' + nx.sym + ' od ' + roll.from + ', korekta historii ×' + roll.factor);
+    }
+  }
   const weekly = new Map(); for (const e of liquid) weekly.set(weekOf(e.day), rnd(e.c));
   const from = dayOf(Date.parse('2023-01-01'));
-  return { daily: liquid.filter(e => e.day >= from).map(e => [e.day, rnd(e.c)]), weekly, asOf: new Date(meta.regularMarketTime * 1000).toISOString() };
+  return { daily: liquid.filter(e => e.day >= from).map(e => [e.day, rnd(e.c)]), weekly, asOf: new Date(asOf * 1000).toISOString(), roll };
 }
 async function getDxy() {
   const { rows } = await yahoo('DX-Y.NYB', dayOf(Date.parse('2026-01-01')) - 400);
@@ -322,7 +352,7 @@ async function updateOther(I, wNow) {
   const out = { ...prev, id: I.id, name: I.name, unit: I.unit, updated: new Date().toISOString(), errors: [] };
   const step = async (name, fn) => { try { return await fn(); } catch (e) { out.errors.push(name + ': ' + e.message); console.error(I.id, name, e.message); return null; } };
   const px = await step('notowania', () => getPrices(I.yahoo, I.dec));
-  if (px) out.price = { asOf: px.asOf, rows: px.daily };
+  if (px) out.price = { asOf: px.asOf, rows: px.daily, roll: px.roll };
   const mm = await step('CFTC', () => getCot(I.cftc));
   if (px && mm) { const c = await step('model', async () => cotModel(px.weekly, mm, wNow)); if (c) out.cot = c;
     const sg = await step('sygnał', async () => variantSignal(px.weekly, mm, wNow, I.sig)); if (out.cot) { const { hist, curve, ...st } = out.cot.signal; out.cot.signal = sg || { ...st, enabled: false }; } }
@@ -346,7 +376,7 @@ export async function main() {
   const now = Date.now(), today = dayOf(now), wNow = weekOf(today), out = { ...prev, updated: new Date(now).toISOString(), errors: [] };
   const step = async (name, fn) => { try { return await fn(); } catch (e) { out.errors.push(name + ': ' + e.message); console.error(name, e); return null; } };
   const px = await step('notowania', getPrices);
-  if (px) out.price = { asOf: px.asOf, rows: px.daily };
+  if (px) out.price = { asOf: px.asOf, rows: px.daily, roll: px.roll };
   const mm = await step('CFTC', getCot);
   if (px && mm) { const c = await step('model', async () => cotModel(px.weekly, mm, wNow)); if (c) out.cot = c; }
   const dx = await step('dolar', getDxy); if (dx) out.dxy = dx;
