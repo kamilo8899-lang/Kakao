@@ -81,7 +81,7 @@ export async function main(now = Date.now()) {
   if (Math.abs(lvl) >= STEP && (Math.sign(lvl) !== Math.sign(alert.level) || Math.abs(lvl) > Math.abs(alert.level))) {
     alert = { date: dk, level: +lvl.toFixed(2) };
     const msg = { title: `Anthropic (ANT): ${change > 0 ? '+' : ''}${f2(change * 100)}%`, body: `Kurs ${f2(last[1])} USD (${session}) wobec ${f2(refRow[1])} USD na zamknięciu ${new Date(refRow[0] * DAY).toISOString().slice(0, 10).split('-').reverse().join('.')}.`, at: new Date(now).toISOString() };
-    await writeFile(join(tmpdir(), 'kakao-notify.json'), JSON.stringify(msg)).catch(() => {});
+    await writeFile(join(tmpdir(), 'kakao-notify.json'), JSON.stringify({ parts: [{ cat: 'ant', title: msg.title, short: msg.title, body: msg.body }], at: msg.at })).catch(() => {});
     console.log('Powiadomienie:', msg.title);
   }
   const out = { updated: new Date(now).toISOString(), symbol: SYM, name: m.longName || 'Anthropic, PBC', exchange: m.fullExchangeName || 'Nasdaq', currency: m.currency || 'USD',
