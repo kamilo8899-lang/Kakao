@@ -43,7 +43,13 @@ async function yahoo(sym, fromDay) {
   try { j = await getJSON('https://query1.finance.yahoo.com' + path); }
   catch { j = await getJSON('https://query2.finance.yahoo.com' + path); }
   const r = j.chart.result[0], q = r.indicators.quote[0];
-  return { meta: r.meta, rows: r.timestamp.map((t, i) => ({ day: dayOf(t * 1000 + 6 * 3600e3), c: q.close[i], v: q.volume?.[i] ?? 0 })).filter(e => e.c != null) };
+  return { meta: r.meta, rows: lastClose(r, r.timestamp.map((t, i) => ({ day: dayOf(t * 1000 + 6 * 3600e3), c: q.close[i], v: q.volume?.[i] ?? 0 }))).filter(e => e.c != null) };
+}
+// Yahoo często podaje ostatnią sesję z pustym kursem zamknięcia (jest tylko w meta.regularMarketPrice) – uzupełniamy ją
+function lastClose(r, rows) {
+  const L = rows.at(-1), m = r.meta || {};
+  if (L && L.c == null && m.regularMarketPrice != null && m.regularMarketTime && Math.floor(m.regularMarketTime / 86400) === L.day) L.c = m.regularMarketPrice;
+  return rows;
 }
 
 // ---------- statystyka ----------
@@ -267,7 +273,11 @@ async function getPrices(sym = 'CC=F', dec = 0) {
   const rnd = v => +v.toFixed(dec);
   const { meta, rows } = await yahoo(sym, dayOf(Date.parse('2010-01-01')));
   let liquid = rows.filter(e => e.v >= MIN_VOL), asOf = meta.regularMarketTime, roll = null;
-  if (rows.length && liquid.length && rows.at(-1).day - liquid.at(-1).day > 3) {
+  // okres dostawy: brak sesji z obrotem od kilku dni albo co najmniej 3 z ostatnich 10 sesji bez obrotu
+  // (Yahoo potrafi wtedy pokazać pojedynczą sesję z innego kontraktu – nie może ona blokować przejścia)
+  const ill = rows.slice(-10).find(e => e.v < MIN_VOL), nIll = rows.slice(-10).filter(e => e.v < MIN_VOL).length;
+  if (rows.length && liquid.length && (rows.at(-1).day - liquid.at(-1).day > 3 || nIll >= 3)) {
+    if (nIll >= 3) liquid = liquid.filter(e => e.day < ill.day);
     const nx = await activeContract(sym, liquid.at(-1).day);
     const oldBy = new Map(liquid.map(e => [e.day, e.c])), ov = nx && nx.rows.filter(e => oldBy.has(e.day)).at(-1);
     if (ov) {
