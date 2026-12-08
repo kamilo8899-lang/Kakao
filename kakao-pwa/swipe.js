@@ -1,17 +1,18 @@
 // Przechodzenie między zakładkami gestem: przesunięcie w lewo – następna, w prawo – poprzednia.
 // Gest nie działa na wykresach i elementach przewijanych w bok (np. tabela w zakładce Okazje).
 {
-  const TABS = ['./#kakao', './#kawa', './#cukier', './#ropa', './#gaz', 'ant.html', 'okazje.html'];
+  const TABS = ['pulpit.html', './#kakao', './#kawa', './#cukier', './#ropa', './#gaz', 'ant.html', 'okazje.html'];
   const current = () => {
     const p = location.pathname;
-    if (p.endsWith('/ant.html')) return 5;
-    if (p.endsWith('/okazje.html')) return 6;
+    if (p.endsWith('/pulpit.html')) return 0;
+    if (p.endsWith('/ant.html')) return 6;
+    if (p.endsWith('/okazje.html')) return 7;
     const i = TABS.indexOf('./' + (location.hash || '#kakao'));
-    return i < 0 ? 0 : i;
+    return i < 0 ? 1 : i;
   };
   const go = i => {
     if (i < 0 || i >= TABS.length) return false;
-    const t = TABS[i], onIndex = !/\/(ant|okazje)\.html$/.test(location.pathname);
+    const t = TABS[i], onIndex = !/\/(ant|okazje|pulpit)\.html$/.test(location.pathname);
     if (onIndex && t.startsWith('./#')) location.hash = t.slice(2); else location.href = t;
     return true;
   };
