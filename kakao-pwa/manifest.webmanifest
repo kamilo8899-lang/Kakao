@@ -1,7 +1,7 @@
 {
-  "name": "Kakao – kurs i prognoza",
-  "short_name": "Kakao",
-  "description": "Notowania kontraktów na kakao (ICE US), prognoza na 3 i 7 sesji, pozycje funduszy i pogoda w regionach upraw.",
+  "name": "Notowania – surowce i spółki",
+  "short_name": "Notowania",
+  "description": "Notowania i prognozy surowców (kakao, kawa, cukier, ropa, gaz), spółek z GPW i Anthropic; sygnały modeli i przegląd okazji.",
   "lang": "pl",
   "start_url": "./",
   "scope": "./",
