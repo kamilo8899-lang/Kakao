@@ -47,7 +47,11 @@ async function yahoo(sym, fromDay) {
   const path = `/v8/finance/chart/${encodeURIComponent(sym)}?period1=${fromDay * 86400}&period2=${Math.floor(Date.now() / 1000) + 86400}&interval=1d`;
   let j; try { j = await getJSON('https://query1.finance.yahoo.com' + path); } catch { j = await getJSON('https://query2.finance.yahoo.com' + path); }
   const r = j.chart.result[0], q = r.indicators.quote[0], ac = r.indicators.adjclose?.[0]?.adjclose;
-  return { meta: r.meta, rows: r.timestamp.map((t, i) => ({ day: dayOf(t * 1000 + 6 * 3600e3), c: q.close[i], a: ac?.[i] ?? q.close[i], v: q.volume?.[i] ?? 0 })).filter(e => e.c != null) };
+  const rows = r.timestamp.map((t, i) => ({ day: dayOf(t * 1000 + 6 * 3600e3), c: q.close[i], a: ac?.[i] ?? q.close[i], v: q.volume?.[i] ?? 0 }));
+  // ostatnia sesja bywa bez kursu zamknięcia (jest tylko w meta.regularMarketPrice) – uzupełniamy ją
+  const L = rows.at(-1), m = r.meta || {};
+  if (L && L.c == null && m.regularMarketPrice != null && m.regularMarketTime && Math.floor(m.regularMarketTime / 86400) === L.day) { L.c = m.regularMarketPrice; L.a = m.regularMarketPrice; }
+  return { meta: r.meta, rows: rows.filter(e => e.c != null) };
 }
 function candidates(sym, day, n = 3) {
   const c = CONTRACTS[sym.slice(0, 2)]; if (!c) return [];
@@ -62,7 +66,9 @@ async function commoditySeries(sym) {
   const vols = rows.slice(-250).map(e => e.v || 0).sort((a, b) => a - b), med = vols[Math.floor(vols.length / 2)] || 0;
   if (med < MIN_VOL) return { rows: rows.map(e => ({ ...e, a: e.c })), meta, note: null };
   let liquid = rows.filter(e => e.v >= MIN_VOL), note = null;
-  if (rows.at(-1).day - liquid.at(-1).day > 3) {
+  const ill = rows.slice(-10).find(e => e.v < MIN_VOL), nIll = rows.slice(-10).filter(e => e.v < MIN_VOL).length;
+  if (rows.at(-1).day - liquid.at(-1).day > 3 || nIll >= 3) {
+    if (nIll >= 3) liquid = liquid.filter(e => e.day < ill.day);
     let best = null;
     for (const cs of candidates(sym, liquid.at(-1).day)) {
       try { const r = await yahoo(cs, liquid.at(-1).day - 60), vol = r.rows.slice(-5).reduce((a, e) => a + (e.v || 0), 0); if (vol >= MIN_VOL && (!best || vol > best.vol)) best = { cs, vol, ...r }; } catch {}
@@ -172,6 +178,7 @@ export async function main(now = Date.now()) {
   const setups = [];
   for (const x of [...com, ...stk]) {
     const n = x.rows.length; if (n < 260) continue;
+    if (x.rows[n - 1].day < lastDay - 10) { errors.push(x.name + ': brak aktualnych notowań w Yahoo (ostatnie ' + iso(x.rows[n - 1].day) + ')'); continue; }
     const c = x.rows.map(e => e.c), pa = x.p, ch = k => (n > k ? pa[n - 1] / pa[n - 1 - k] - 1 : null);
     const s130 = sma(pa, 130), trendUp = pa[n - 1] > s130[n - 1];
     const recent = x.ev.filter(e => e.i >= n - 3).map(e => ({ k: e.k, day: iso(x.rows[e.i].day), ...SETUPS[e.k], hist: hist[x.group][e.k] || null }));
