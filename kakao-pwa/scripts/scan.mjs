@@ -27,7 +27,11 @@ export const STOCKS = {
   KRU: 'Kruk', PCO: 'Pepco', ZAB: 'Żabka', TPE: 'Tauron', ENA: 'Enea', ACP: 'Asseco Poland', MIL: 'Bank Millennium', XTB: 'XTB',
   ING: 'ING Bank Śląski', ASB: 'Asbis', BFT: 'Benefit Systems', GPW: 'GPW' };
 // kontrakty terminowe: miesiące notowań (do przejścia na aktywny kontrakt, gdy „ciągły” jest w okresie dostawy)
-const CONTRACTS = { CC: ['HKNUZ', '.NYB'], KC: ['HKNUZ', '.NYB'], SB: ['HKNV', '.NYB'], CT: ['HKNVZ', '.NYB'], OJ: ['FHKNUX', '.NYB'] };
+const ALL = 'FGHJKMNQUVXZ';
+const CONTRACTS = { CC: ['HKNUZ', '.NYB'], KC: ['HKNUZ', '.NYB'], SB: ['HKNV', '.NYB'], CT: ['HKNVZ', '.NYB'], OJ: ['FHKNUX', '.NYB'],
+  ZW: ['HKNUZ', '.CBT'], KE: ['HKNUZ', '.CBT'], ZC: ['HKNUZ', '.CBT'], ZS: ['FHKNQUX', '.CBT'], ZL: ['FHKNQUVZ', '.CBT'], ZM: ['FHKNQUVZ', '.CBT'],
+  LE: ['GJMQVZ', '.CME'], HE: ['GJKMNQVZ', '.CME'], CL: [ALL, '.NYM'], NG: [ALL, '.NYM'], HO: [ALL, '.NYM'], RB: [ALL, '.NYM'],
+  GC: ['GJMQVZ', '.CMX'], SI: ['HKNUZ', '.CMX'], HG: ['HKNUZ', '.CMX'], PL: ['FJNV', '.NYM'] };
 const MCODE = 'FGHJKMNQUVXZ';
 // wynik testu filtra trendu dla akcji (badanie 07.12.2026, 29 spółek, koszt 0,2% za zmianę, tydzień)
 export const STOCK_TREND_TEST = { rule: 'kurs powyżej średniej z 26 tygodni', sel: { ann: 0.111, dd: -0.21, sharpe: 0.97, bh: 0.127, bhDd: -0.40, bhSharpe: 0.63 },
