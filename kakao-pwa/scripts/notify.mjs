@@ -8,7 +8,7 @@ import webpush from 'web-push';
 export const VAPID_PUBLIC = 'BCfSbjg5zeANFMxuvG4WePtJkOgnXl84b0RbTWjlcPEoHvJKD28xpWoUK7zLzOK5EBQuBT7QBntfE9IiWB5CrL0';
 
 export async function payload(test) {
-  if (test) return { title: 'Kakao: test powiadomień', body: 'Powiadomienia działają. Dostaniesz wiadomość, gdy model zmieni sygnał.' };
+  if (test) return { title: 'Notowania: test powiadomień', body: 'Powiadomienia działają. Dostaniesz wiadomość, gdy model zmieni sygnał.' };
   try { return JSON.parse(await readFile(join(tmpdir(), 'kakao-notify.json'), 'utf8')); } catch { return null; }
 }
 
