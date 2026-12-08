@@ -371,6 +371,9 @@ new ResizeObserver(() => drawCurve()).observe(svg5);
 // ---------- powiadomienia push ----------
 const b64u = s => { const p = '='.repeat((4 - s.length % 4) % 4), r = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from([...r].map(c => c.charCodeAt(0))); };
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const PUSH_CATS = [['kakao', 'Kakao', 'zmiana sygnału (model sprawdzony)'], ['kawa', 'Kawa', 'zmiana sygnału eksperymentalnego'], ['cukier', 'Cukier', 'zmiana sygnału eksperymentalnego'],
+  ['ropa', 'Ropa', 'zmiana sygnału eksperymentalnego'], ['gaz', 'Gaz', 'zmiana sygnału eksperymentalnego'], ['ant', 'Anthropic', 'ruch kursu o kolejne 5% w ciągu dnia'],
+  ['okazje_gpw', 'Okazje – spółki GPW', 'nowe ustawienia techniczne'], ['okazje_sur', 'Okazje – surowce', 'nowe ustawienia techniczne']];
 async function renderPush(msg) {
   const box = $('push');
   const ok = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
@@ -380,22 +383,37 @@ async function renderPush(msg) {
   }
   const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription();
   if (!sub) {
-    box.innerHTML = `<p style="margin-top:0">Dostaniesz powiadomienie tylko wtedy, gdy model zmieni sygnał (np. z CZEKAJ na KUP).</p><button id="pon" type="button">Włącz powiadomienia</button><p class="note" id="pmsg">${esc(msg || '')}</p>`;
+    box.innerHTML = `<p style="margin-top:0">Powiadomienia o zmianach sygnałów, dużych ruchach kursu Anthropic i nowych okazjach. Po włączeniu wybierzesz, które chcesz dostawać.</p><button id="pon" type="button">Włącz powiadomienia</button><p class="note" id="pmsg">${esc(msg || '')}</p>`;
     $('pon').addEventListener('click', async () => {
       try {
         const perm = await Notification.requestPermission();
-        if (perm !== 'granted') { renderPush('Brak zgody na powiadomienia – możesz ją włączyć w Ustawieniach iPhone\'a → Powiadomienia → Kakao.'); return; }
+        if (perm !== 'granted') { renderPush('Brak zgody na powiadomienia – możesz ją włączyć w Ustawieniach iPhone\'a → Powiadomienia → Notowania.'); return; }
         await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(VAPID_PUBLIC) });
         renderPush();
       } catch (e) { renderPush('Nie udało się włączyć powiadomień: ' + e.message); }
     });
     return;
   }
-  const json = JSON.stringify(sub);
-  box.innerHTML = `<p style="margin-top:0"><b>Powiadomienia są włączone na tym telefonie.</b> Ostatni krok (jednorazowo): skopiuj poniższy tekst i zapisz go w GitHubie jako sekret o nazwie <b>PUSH_SUBSCRIPTION</b> (repozytorium → Settings → Secrets and variables → Actions → New repository secret).</p>
+  // wybór kategorii zapisywany w polu prefs tekstu subskrypcji (sekret PUSH_SUBSCRIPTION) – GitHub wysyła tylko wybrane
+  let prefs = PUSH_CATS.map(c => c[0]), copied = null;
+  try { const p = JSON.parse(localStorage.getItem('notify-prefs')); if (Array.isArray(p)) prefs = p; copied = localStorage.getItem('notify-copied'); } catch (e) {}
+  const json = () => JSON.stringify({ ...sub.toJSON(), prefs });
+  box.innerHTML = `<p style="margin-top:0"><b>Powiadomienia są włączone na tym telefonie.</b> Wybierz, o czym chcesz dostawać wiadomości:</p>
+   <div class="pcats">${PUSH_CATS.map(([id, lab, d]) => `<label><input type="checkbox" value="${id}"${prefs.includes(id) ? ' checked' : ''}> <span><b>${esc(lab)}</b> <small class="note">${esc(d)}</small></span></label>`).join('')}</div>
+   <p>Potem skopiuj poniższy tekst i zapisz go w GitHubie jako sekret <b>PUSH_SUBSCRIPTION</b> (repozytorium → Settings → Secrets and variables → Actions → PUSH_SUBSCRIPTION → Update, a za pierwszym razem New repository secret). Po każdej zmianie wyboru tekst trzeba skopiować i zapisać ponownie.</p>
    <textarea id="psub" readonly></textarea><div class="bar" style="margin-top:8px"><button id="pcopy" type="button">Kopiuj</button><button id="poff" type="button">Wyłącz powiadomienia</button></div><p class="note" id="pmsg">${esc(msg || '')}</p>`;
-  $('psub').value = json;
-  $('pcopy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(json); $('pmsg').textContent = 'Skopiowano.'; } catch (e) { $('psub').select(); $('pmsg').textContent = 'Zaznaczono tekst – skopiuj go ręcznie.'; } });
+  const sync = () => { $('psub').value = json(); if (copied && copied !== json()) $('pmsg').textContent = 'Wybór zmieniony – skopiuj tekst i podmień sekret PUSH_SUBSCRIPTION w GitHubie, inaczej obowiązuje poprzedni wybór.'; };
+  sync();
+  box.querySelectorAll('.pcats input').forEach(cb => cb.addEventListener('change', () => {
+    prefs = [...box.querySelectorAll('.pcats input:checked')].map(x => x.value);
+    try { localStorage.setItem('notify-prefs', JSON.stringify(prefs)); } catch (e) {}
+    if (!copied) copied = '-'; sync();
+  }));
+  $('pcopy').addEventListener('click', async () => {
+    const t = json();
+    try { await navigator.clipboard.writeText(t); $('pmsg').textContent = 'Skopiowano. Wklej tekst jako sekret PUSH_SUBSCRIPTION w GitHubie.'; } catch (e) { $('psub').select(); $('pmsg').textContent = 'Zaznaczono tekst – skopiuj go ręcznie.'; }
+    copied = t; try { localStorage.setItem('notify-copied', t); } catch (e) {}
+  });
   $('poff').addEventListener('click', async () => { await sub.unsubscribe(); renderPush('Powiadomienia wyłączone. Usuń też sekret PUSH_SUBSCRIPTION w GitHubie.'); });
 }
 renderPush();
