@@ -13,7 +13,8 @@ const W0 = 2088;                 // tydzień od 2010-01-04 (poniedziałek)
 const TRAIN_FROM = '2013-01-07'; // początek próby uczącej (zgodnie z badaniem z 02.12.2026)
 const TEST_FROM = '2018-01-01';
 const MIN_VOL = 1000;            // sesje o mniejszym obrocie = rolowanie kontraktu
-const SIG_K = 1.0;               // próg sygnału: |prognoza tygodniowa| > 1,0 odchylenia std. prognoz historycznych
+const SIG_K = 0.5;               // próg sygnału: |P(wzrost) − 0,5| > 0,5 odchylenia std. wcześniejszych ocen (od 08.12.2026; wcześniej 1,0)
+// Test 08.12.2026: k=0,5 – Sharpe 1,30 (2018–23) i 1,58 (2024–26), obsunięcie −25%; k=1 – 1,06 i 1,29, obsunięcie −11%; k=0,75 – 1,23 i 0,83.
 const COST = 0.001;              // koszt zmiany pozycji w teście (0,1%)
 const LOCS = { lat: [5.78, 6.88, 4.75, 5.84, 6.73, 6.69, 7.34, 6.21], lon: [-6.60, -6.45, -6.64, -5.36, -3.49, -1.62, -2.33, -2.49] };
 const CI = [0, 1, 2, 3, 4], GH = [5, 6, 7];
@@ -234,7 +235,7 @@ export function journal(prevJ, sg, rows, today) {
   if (sg?.next) {
     const f = sg.next.from, fd = dayOf(Date.parse(f)); let e = J.find(x => x.from === f);
     if (!e) { e = { from: f }; J.push(e); }
-    if (today <= fd || e.label == null) Object.assign(e, { label: sg.next.label, pos: sg.next.pos, prob: +sg.next.prob.toFixed(4) });
+    if (today <= fd || e.label == null) Object.assign(e, { label: sg.next.label, pos: sg.next.pos }, sg.next.prob != null ? { prob: +sg.next.prob.toFixed(4) } : {});
   }
   const lastDay = rows[rows.length - 1][0];
   const closeOn = d => { let c = null; for (const [x, v] of rows) if (x <= d) c = v; return c; };
@@ -356,7 +357,7 @@ export const INSTRUMENTS = [
     sig: { id: 'trend-r4-long', type: 'trend', f: 'r4', lo: true, desc: 'KUP, gdy kurs na zamknięciu tygodnia jest wyżej niż 4 tygodnie wcześniej; w przeciwnym razie CZEKAJ. Sygnałów SPRZEDAJ nie ma. Sygnał na kolejny tydzień ustala się na zamknięciu piątkowej sesji – do tego czasu może się jeszcze zmienić.' } },
   { id: 'gaz', name: 'Gaz ziemny', yahoo: 'NG=F', cftc: '023651', dec: 3, unit: 'USD/MMBtu',
     sig: { id: 'fund-k1-long', type: 'logit', feats: ['lag', 'ch4', 'z'], k: 1, lo: true, desc: 'Ten sam klasyfikator pozycji funduszy co dla kakao, ale tylko pozycje na wzrost: KUP, gdy prawdopodobieństwo wzrostu w kolejnym tygodniu jest wyraźnie powyżej 50%; w pozostałych tygodniach CZEKAJ.' } }];
-async function updateOther(I, wNow) {
+async function updateOther(I, wNow, today) {
   const file = new URL(`../data/${I.id}.json`, import.meta.url);
   let prev = {}; try { prev = JSON.parse(await readFile(file, 'utf8')); } catch {}
   const out = { ...prev, id: I.id, name: I.name, unit: I.unit, updated: new Date().toISOString(), errors: [] };
@@ -368,11 +369,13 @@ async function updateOther(I, wNow) {
     const sg = await step('sygnał', async () => variantSignal(px.weekly, mm, wNow, I.sig)); if (out.cot) { const { hist, curve, ...st } = out.cot.signal; out.cot.signal = sg || { ...st, enabled: false }; } }
   out.fresh = { price: !!px, cot: !!mm };
   if (!out.price) return null;
+  // dziennik sygnałów (od 08.12.2026) – rzeczywista skuteczność sygnałów eksperymentalnych
+  if (out.cot?.signal?.enabled) out.journal = journal(prev.journal, out.cot.signal, out.price.rows, today);
   const was = prev.cot?.signal?.enabled === false ? null : prev.cot?.signal?.next, nxt = out.cot?.signal?.enabled ? out.cot.signal.next : null;
   let note = null;
   if (nxt && (!was || nxt.label !== was.label)) {
     const last = String(out.price.rows.at(-1)[1]).replace('.', ',');
-    note = { short: I.name + ' ' + nxt.label, title: I.name + ': sygnał ' + nxt.label,
+    note = { cat: I.id, short: I.name + ' ' + nxt.label, title: I.name + ': sygnał ' + nxt.label,
       body: `${I.name}: sygnał ${nxt.label}${was ? ' (wcześniej ' + was.label + ')' : ''} od zamknięcia sesji ${nxt.from.split('-').reverse().join('.')}. Kurs ${last} ${I.unit}.` };
   }
   await writeFile(file, JSON.stringify(out));
@@ -400,17 +403,16 @@ export async function main() {
     const last = out.price.rows.at(-1)[1];
     out.notify = { title: 'Kakao: sygnał ' + nxt.label, body: `Model zmienił sygnał${was ? ' z ' + was.label : ''} na ${nxt.label} od zamknięcia sesji ${nxt.from.split('-').reverse().join('.')}. Kurs ${last} USD/t.`, at: out.updated };
   } else delete out.notify;
-  const notes = out.notify ? [{ ...out.notify, short: 'Kakao ' + nxt.label, body: 'Kakao: ' + out.notify.body }] : [];
+  const notes = out.notify ? [{ cat: 'kakao', title: out.notify.title, short: 'Kakao ' + nxt.label, body: 'Kakao: ' + out.notify.body }] : [];
   if (!out.price) throw new Error('Brak notowań – nie zapisuję pliku. ' + out.errors.join('; '));
   await mkdir(new URL('../data/', import.meta.url), { recursive: true });
   await writeFile(OUT, JSON.stringify(out));
   console.log('Zapisano data.json', { sesji: out.price.rows.length, bledy: out.errors });
-  for (const I of INSTRUMENTS) { const n = await updateOther(I, wNow); if (n) notes.push(n); }
-  // jedno powiadomienie zbiorcze, gdy zmieniło się kilka sygnałów naraz
+  for (const I of INSTRUMENTS) { const n = await updateOther(I, wNow, today); if (n) notes.push(n); }
+  // części powiadomienia (kategoria = instrument); notify.mjs łączy je w jedno i pomija kategorie wyłączone w aplikacji
   if (notes.length) {
-    const msg = notes.length === 1 ? { title: notes[0].title, body: notes[0].body } : { title: 'Zmiana sygnałów: ' + notes.map(n => n.short).join(', '), body: notes.map(n => n.body).join(' ') };
-    await writeFile(join(tmpdir(), 'kakao-notify.json'), JSON.stringify({ ...msg, at: out.updated })).catch(() => {});
-    console.log('Powiadomienie:', msg.title);
+    await writeFile(join(tmpdir(), 'kakao-notify.json'), JSON.stringify({ parts: notes, at: out.updated })).catch(() => {});
+    console.log('Powiadomienie:', notes.map(n => n.short).join(', '));
   }
 }
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) await main();
