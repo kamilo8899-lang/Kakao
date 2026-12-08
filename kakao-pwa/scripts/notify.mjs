@@ -7,9 +7,24 @@ import webpush from 'web-push';
 
 export const VAPID_PUBLIC = 'BCfSbjg5zeANFMxuvG4WePtJkOgnXl84b0RbTWjlcPEoHvJKD28xpWoUK7zLzOK5EBQuBT7QBntfE9IiWB5CrL0';
 
-export async function payload(test) {
-  if (test) return { title: 'Notowania: test powiadomień', body: 'Powiadomienia działają. Dostaniesz wiadomość, gdy model zmieni sygnał.' };
-  try { return JSON.parse(await readFile(join(tmpdir(), 'kakao-notify.json'), 'utf8')); } catch { return null; }
+// Kategorie powiadomień (wybierane w aplikacji, zapisane w polu prefs sekretu PUSH_SUBSCRIPTION)
+export const CATS = { kakao: 'Kakao', kawa: 'Kawa', cukier: 'Cukier', ropa: 'Ropa', gaz: 'Gaz', ant: 'Anthropic', okazje_gpw: 'Okazje – spółki GPW', okazje_sur: 'Okazje – surowce' };
+
+const URLS = { kakao: './#kakao', kawa: './#kawa', cukier: './#cukier', ropa: './#ropa', gaz: './#gaz', ant: 'ant.html', okazje_gpw: 'okazje.html', okazje_sur: 'okazje.html' };
+
+export async function payload(test, prefs) {
+  if (test) return { title: 'Notowania: test powiadomień', body: 'Powiadomienia działają.' + (Array.isArray(prefs) ? ' Wybrane: ' + (prefs.map(c => CATS[c] || c).join(', ') || 'żadne') + '.' : ' Dostaniesz wiadomość, gdy model zmieni sygnał.') };
+  let raw; try { raw = JSON.parse(await readFile(join(tmpdir(), 'kakao-notify.json'), 'utf8')); } catch { return null; }
+  return compose(raw, prefs);
+}
+// Łączy części w jedno powiadomienie, pomijając kategorie wyłączone w aplikacji (brak prefs = wszystkie).
+export function compose(raw, prefs) {
+  if (!raw) return null;
+  if (!raw.parts) return raw.title ? raw : null;               // stary format
+  const parts = raw.parts.filter(p => !Array.isArray(prefs) || prefs.includes(p.cat) || p.cat === 'inne');
+  if (!parts.length) return null;
+  if (parts.length === 1) return { title: parts[0].title, body: parts[0].body, at: raw.at, url: URLS[parts[0].cat] || './' };
+  return { title: 'Notowania: ' + parts.map(p => p.short).join(', '), body: parts.map(p => p.body).join(' '), at: raw.at, url: './' };
 }
 
 // Usuwa typowe błędy przy wklejaniu: spacje, nowe linie, cudzysłowy dookoła.
@@ -37,14 +52,16 @@ export function check(subRaw, privRaw) {
 async function main() {
   const test = process.env.TEST_PUSH === 'true';
   if (!process.env.PUSH_SUBSCRIPTION || !process.env.VAPID_PRIVATE_KEY) { console.log('Brak sekretów PUSH_SUBSCRIPTION / VAPID_PRIVATE_KEY – pomijam powiadomienie.'); return; }
-  const msg = await payload(test);
-  if (!msg) { console.log('Sygnał bez zmian – brak powiadomienia.'); return; }
+  if (!test && !(await payload(false, null))) { console.log('Sygnał bez zmian – brak powiadomienia.'); return; }
   const { problems, priv, sub } = check(process.env.PUSH_SUBSCRIPTION, process.env.VAPID_PRIVATE_KEY);
   if (problems.length) { problems.forEach(p => console.error('Błąd: ' + p)); process.exitCode = 1; return; }
+  const prefs = Array.isArray(sub.prefs) ? sub.prefs : null;
+  const msg = await payload(test, prefs);
+  if (!msg) { console.log('Brak powiadomienia (bez zmian albo kategorie wyłączone w aplikacji).'); return; }
   console.log('Sekrety w poprawnym formacie. Usługa powiadomień:', new URL(sub.endpoint).host);
   webpush.setVapidDetails(process.env.VAPID_SUBJECT || 'https://github.com', VAPID_PUBLIC, priv);
   try {
-    const r = await webpush.sendNotification(sub, JSON.stringify(msg), { TTL: 86400, urgency: 'high' });
+    const r = await webpush.sendNotification({ endpoint: sub.endpoint, keys: sub.keys }, JSON.stringify(msg), { TTL: 86400, urgency: 'high' });
     console.log('Wysłano powiadomienie:', msg.title, r.statusCode);
   } catch (e) {
     console.error('Błąd wysyłki:', e.statusCode, e.body || e.message);
