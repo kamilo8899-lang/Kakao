@@ -59,7 +59,7 @@ async function load(force) {
     const r = await fetch('data/okazje.json' + (force ? '?t=' + Date.now() : ''), { cache: force ? 'reload' : 'no-cache' });
     if (!r.ok) throw new Error(r.status === 404 ? 'dane pojawią się po pierwszej aktualizacji' : 'HTTP ' + r.status);
     J = await r.json(); render();
-    $('upd').textContent = 'Aktualizacja: ' + new Date(J.updated).toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Warsaw' }) + (J.errors?.length ? ' · bez danych: ' + J.errors.length : '');
+    $('upd').textContent = 'Aktualizacja: ' + new Date(J.updated).toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Warsaw' }) + (J.errors?.length ? ' · bez danych: ' + J.errors.map(e => String(e).split(':')[0]).join(', ') : '');
   } catch (e) { $('upd').textContent = 'Nie udało się wczytać danych (' + e.message + ').'; }
   finally { document.body.classList.remove('loading'); }
 }
