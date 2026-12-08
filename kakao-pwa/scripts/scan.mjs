@@ -202,13 +202,19 @@ export async function main(now = Date.now()) {
   const wasSig = new Set((prev.signals || []).filter(s => s.pos).map(s => s.id + ':' + s.label + ':' + s.from));
   const freshSig = signals.filter(s => s.pos && !wasSig.has(s.id + ':' + s.label + ':' + s.from));
   if (prev.updated && (fresh.length || freshSig.length)) {
-    const names = [...freshSig.map(s => `${s.name}: ${s.label}`), ...fresh.map(s => `${s.name}: ${s.label.toLowerCase()}`)];
-    const msg = { title: `Nowe okazje (${names.length})`, body: names.slice(0, 5).join('; ') + (names.length > 5 ? ` i ${names.length - 5} innych` : '') + '. Szczegóły w zakładce Okazje.' };
+    // części powiadomienia: sygnały modeli (kategoria = surowiec) i nowe ustawienia techniczne (osobno spółki GPW i surowce)
     const file = join(tmpdir(), 'kakao-notify.json');
     let old = null; try { old = JSON.parse(await readFile(file, 'utf8')); } catch {}
-    const merged = old ? { title: old.title + ' · ' + msg.title, body: old.body + ' ' + msg.body } : msg;
-    await writeFile(file, JSON.stringify({ ...merged, at: out.updated })).catch(() => {});
-    console.log('Powiadomienie:', merged.title);
+    const parts = old?.parts || (old?.title ? [{ cat: 'inne', title: old.title, short: old.title, body: old.body }] : []);
+    for (const s of freshSig) if (!parts.some(p => p.cat === s.id))
+      parts.push({ cat: s.id, title: `${s.name}: sygnał ${s.label}`, short: `${s.name} ${s.label}`, body: `${s.name}: sygnał ${s.label} od ${s.from.split('-').reverse().join('.')}.` });
+    for (const [cat, grp, lab] of [['okazje_gpw', 'akcje', 'spółki GPW'], ['okazje_sur', 'surowce', 'surowce']]) {
+      const names = fresh.filter(s => s.group === grp).map(s => `${s.name}: ${s.label.toLowerCase()}`);
+      if (names.length) parts.push({ cat, title: `Nowe okazje – ${lab} (${names.length})`, short: `okazje – ${lab} (${names.length})`,
+        body: names.slice(0, 5).join('; ') + (names.length > 5 ? ` i ${names.length - 5} innych` : '') + '. Szczegóły w zakładce Okazje.' });
+    }
+    await writeFile(file, JSON.stringify({ parts, at: out.updated })).catch(() => {});
+    console.log('Powiadomienie:', parts.map(p => p.short).join(', '));
   }
 }
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) await main();
