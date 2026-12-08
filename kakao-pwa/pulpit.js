@@ -1,0 +1,92 @@
+// Pulpit: wszystkie instrumenty na jednym ekranie (dane z plików data/*.json, bez własnych obliczeń modeli).
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const DAY = 864e5;
+const COM = [
+  { id: 'kakao', name: 'Kakao', file: 'data/data.json', dec: 0, unit: 'USD/t', tier: 'sprawdzony' },
+  { id: 'kawa', name: 'Kawa arabika', file: 'data/kawa.json', dec: 2, unit: 'USc/lb', tier: 'eksperymentalny' },
+  { id: 'cukier', name: 'Cukier nr 11', file: 'data/cukier.json', dec: 2, unit: 'USc/lb', tier: 'eksperymentalny' },
+  { id: 'ropa', name: 'Ropa WTI', file: 'data/ropa.json', dec: 2, unit: 'USD/bbl', tier: 'eksperymentalny' },
+  { id: 'gaz', name: 'Gaz ziemny', file: 'data/gaz.json', dec: 3, unit: 'USD/MMBtu', tier: 'eksperymentalny' }];
+const nfd = d => new Intl.NumberFormat('pl-PL', { minimumFractionDigits: d, maximumFractionDigits: d });
+const pf = new Intl.NumberFormat('pl-PL', { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: 'exceptZero' });
+const pct = v => v == null || !isFinite(v) ? '–' : pf.format(v * 100) + '%';
+const cl = v => v > 0 ? 'pos' : v < 0 ? 'neg' : '';
+const tagc = l => l === 'KUP' ? 'p' : l === 'SPRZEDAJ' ? 'm' : 'n';
+const dPL = s => s ? s.slice(0, 10).split('-').reverse().join('.') : '';
+const hm = t => new Date(t).toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Warsaw' });
+const get = (f, force) => fetch(f + (force ? '?t=' + Date.now() : ''), { cache: force ? 'reload' : 'no-cache' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+
+function comRow(I, J, live) {
+  if (!J?.price?.rows?.length) return `<li><a class="rw" href="./#${I.id}"><span class="n">${esc(I.name)}</span><span class="p">–</span><span class="s">brak danych</span><span></span></a></li>`;
+  const R = J.price.rows, it = live?.items?.[I.id], useLive = it && it.time * 1000 > Date.parse(J.price.asOf);
+  const price = useLive ? it.price : R.at(-1)[1], prev = useLive ? it.prev : R.at(-2)?.[1];
+  const when = useLive ? 'kurs bieżący ' + hm(it.time * 1000) : 'zamknięcie ' + dPL(new Date(R.at(-1)[0] * DAY).toISOString());
+  const S = J.cot?.signal, on = S && S.enabled !== false && S.current;
+  let sig = '<span class="note">sygnały wyłączone</span>';
+  if (on) {
+    const c = S.current, n = S.next;
+    sig = `<span class="tag ${tagc(c.label)}">${esc(c.label)}</span>` + (n && n.label !== c.label ? `→ <span class="tag ${tagc(n.label)}">${esc(n.label)}</span>` : '')
+      + `<span class="v${I.tier === 'sprawdzony' ? ' good' : ''}">${esc(I.tier)}</span>`;
+  }
+  const ch = prev ? price / prev - 1 : null;
+  return `<li><a class="rw" href="./#${I.id}"><span class="n">${esc(I.name)} <small class="note">${esc(I.unit)}</small></span><span class="p">${esc(nfd(I.dec).format(price))}</span>
+    <span class="s">${sig}<br>${esc(when)}${J.price.roll ? ' · ' + esc(J.price.roll.name) : ''}</span><span class="c ${cl(ch)}">${esc(pct(ch))}</span></a></li>`;
+}
+function antRow(A) {
+  if (!A?.last) return '<li class="empty">Brak danych.</li>';
+  const n2 = nfd(2);
+  return `<li><a class="rw" href="ant.html"><span class="n">Anthropic <small class="note">USD · Nasdaq</small></span><span class="p">${esc(n2.format(A.last.price))}</span>
+    <span class="s">${esc(A.last.session)} · ${esc(hm(A.last.time * 1000))}<br>od zamknięcia ${esc(dPL(new Date(A.ref.day * DAY).toISOString()))} (${esc(n2.format(A.ref.price))})</span><span class="c ${cl(A.change)}">${esc(pct(A.change))}</span></a></li>`;
+}
+function okz(O) {
+  if (!O) return '<p class="empty">Brak danych.</p>';
+  const act = (O.signals || []).filter(s => s.pos), last = O.asOf, recent = (O.setups || []).filter(s => s.day === last);
+  const sig = act.length ? act.map(s => `<li><a class="rw" href="okazje.html"><span class="n">${esc(s.name)}</span><span class="p"><span class="tag ${tagc(s.label)}">${esc(s.label)}</span></span><span class="s">sygnał ${esc(s.tier)} od ${esc(dPL(s.from))}</span><span></span></a></li>`).join('')
+    : '<li class="empty">Brak aktywnych sygnałów KUP/SPRZEDAJ.</li>';
+  const g = recent.filter(s => s.group === 'akcje').length, c = recent.length - g;
+  const top = recent.slice(0, 4).map(s => `<li><a class="rw" href="okazje.html"><span class="n">${esc(s.name)}</span><span class="p">${s.dir > 0 ? '▲' : '▼'}</span><span class="s">${esc(s.label)}</span><span></span></a></li>`).join('');
+  return `<ul class="rows">${sig}</ul><p style="margin:14px 0 4px;font-weight:600">Ustawienia techniczne z ${esc(dPL(last))}: ${recent.length ? `${g} na spółkach GPW, ${c} na surowcach` : 'brak'}</p>`
+    + (top ? `<ul class="rows">${top}</ul>` : '') + '<p class="note" style="margin:6px 0 0">Ustawienia techniczne nie mają potwierdzonej skuteczności.</p>';
+}
+function gpw(O) {
+  const U = (O?.universe || []).filter(u => u.group === 'akcje' && u.d1 != null);
+  if (!U.length) { $('gpw').innerHTML = '<p class="empty">Brak danych.</p>'; return; }
+  const day = U.map(u => u.day).sort().at(-1), V = U.filter(u => u.day === day).sort((a, b) => b.d1 - a.d1);
+  const li = u => `<li><span>${esc(u.name)}</span><span class="${cl(u.d1)}">${esc(pct(u.d1))}</span></li>`;
+  $('gpw').innerHTML = `<div><h3>Najmocniej w górę</h3><ul>${V.slice(0, 3).map(li).join('')}</ul></div><div><h3>Najmocniej w dół</h3><ul>${V.slice(-3).reverse().map(li).join('')}</ul></div>`;
+  $('gpwn').textContent = `Sesja ${dPL(day)}, 29 dużych spółek. Pełna tabela w zakładce Okazje.`;
+}
+function journal(list) {
+  const rows = list.map(([I, J]) => {
+    const E = (J?.journal || []), done = E.filter(e => e.exit != null && e.pos), hits = done.filter(e => e.hit).length;
+    const cum = E.filter(e => e.exit != null).reduce((a, e) => a * (1 + (e.ret || 0)), 1) - 1;
+    const txt = !E.length ? 'start od najbliższego piątku' : done.length ? `${done.length} poz., trafne ${hits}` : `od ${dPL(E[0].from)}, na razie bez rozliczonych pozycji`;
+    return `<li><a class="rw" href="./#${I.id}"><span class="n">${esc(I.name)}</span><span class="p ${done.length ? cl(cum) : ''}">${done.length ? esc(pct(cum)) : '–'}</span><span class="s">${esc(txt)}</span><span></span></a></li>`;
+  });
+  $('jr').innerHTML = rows.join('');
+}
+
+async function load(force) {
+  document.body.classList.add('loading');
+  const [live, A, O, ...C] = await Promise.all([get('data/live.json', force), get('data/ant.json', force), get('data/okazje.json', force), ...COM.map(I => get(I.file, force))]);
+  $('com').innerHTML = COM.map((I, k) => comRow(I, C[k], live)).join('');
+  $('ant').innerHTML = antRow(A);
+  $('okz').innerHTML = okz(O);
+  gpw(O);
+  journal(COM.map((I, k) => [I, C[k]]));
+  const ups = [live?.updated, A?.updated, O?.updated, ...C.map(c => c?.updated)].filter(Boolean).sort();
+  const miss = COM.filter((_, k) => !C[k]).length + (A ? 0 : 1) + (O ? 0 : 1);
+  $('upd').textContent = (ups.length ? 'Najnowsze dane: ' + hm(ups.at(-1)) : 'Nie udało się wczytać danych.') + (miss && ups.length ? ` · brak ${miss} plików` : '') + (navigator.onLine === false ? ' · tryb offline' : '');
+  document.body.classList.remove('loading');
+}
+$('refresh').addEventListener('click', async () => {
+  const b = $('refresh'); b.disabled = true; b.textContent = 'Sprawdzam…';
+  await load(true);
+  b.disabled = false; b.textContent = 'Odśwież';
+  $('upd').textContent += ' · sprawdzono ' + new Date().toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+});
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') load(false); });
+load(false);
+}
