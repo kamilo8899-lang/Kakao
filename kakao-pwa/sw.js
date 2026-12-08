@@ -1,5 +1,5 @@
 // Service worker: aplikacja działa offline, dane pobierane najpierw z sieci.
-const CACHE = 'kakao-v6';
+const CACHE = 'kakao-v7';
 const SHELL = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'ant.html', 'ant.js', 'okazje.html', 'okazje.js', 'swipe.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== CACHE).map(x => caches.delete(x)))).then(() => self.clients.claim())); });
@@ -16,7 +16,7 @@ self.addEventListener('fetch', e => {
 // Powiadomienia o zmianie sygnału (wysyłane z GitHub Actions)
 self.addEventListener('push', e => {
   let d = {}; try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data && e.data.text() }; }
-  e.waitUntil(self.registration.showNotification(d.title || 'Kakao', {
+  e.waitUntil(self.registration.showNotification(d.title || 'Notowania', {
     body: d.body || 'Nowe dane w aplikacji.', icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: 'kakao-signal', data: { url: './' }
   }));
 });
