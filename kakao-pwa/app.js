@@ -373,7 +373,8 @@ const b64u = s => { const p = '='.repeat((4 - s.length % 4) % 4), r = atob((s + 
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const PUSH_CATS = [['kakao', 'Kakao', 'zmiana sygnału (model sprawdzony)'], ['kawa', 'Kawa', 'zmiana sygnału eksperymentalnego'], ['cukier', 'Cukier', 'zmiana sygnału eksperymentalnego'],
   ['ropa', 'Ropa', 'zmiana sygnału eksperymentalnego'], ['gaz', 'Gaz', 'zmiana sygnału eksperymentalnego'], ['ant', 'Anthropic', 'ruch kursu o kolejne 5% w ciągu dnia'],
-  ['okazje_gpw', 'Okazje – spółki GPW', 'nowe ustawienia techniczne'], ['okazje_sur', 'Okazje – surowce', 'nowe ustawienia techniczne']];
+  ['okazje_gpw', 'Okazje – spółki GPW', 'nowe ustawienia techniczne'], ['okazje_sur', 'Okazje – surowce', 'nowe ustawienia techniczne'],
+  ...[['kakao', 'Kakao'], ['kawa', 'Kawa'], ['cukier', 'Cukier'], ['ropa', 'Ropa'], ['gaz', 'Gaz']].map(([id, n]) => ['ruch_' + id, n + ' – ruch ±2%', 'kurs zmienia się o kolejne 2% od poprzedniego zamknięcia (w górę lub w dół)'])];
 async function renderPush(msg) {
   const box = $('push');
   const ok = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
@@ -396,7 +397,9 @@ async function renderPush(msg) {
   }
   // wybór kategorii zapisywany w polu prefs tekstu subskrypcji (sekret PUSH_SUBSCRIPTION) – GitHub wysyła tylko wybrane
   let prefs = PUSH_CATS.map(c => c[0]), copied = null;
-  try { const p = JSON.parse(localStorage.getItem('notify-prefs')); if (Array.isArray(p)) prefs = p; copied = localStorage.getItem('notify-copied'); } catch (e) {}
+  try { const p = JSON.parse(localStorage.getItem('notify-prefs')), known = JSON.parse(localStorage.getItem('notify-known') || 'null');
+    if (Array.isArray(p)) prefs = [...p, ...PUSH_CATS.map(c => c[0]).filter(c => Array.isArray(known) && !known.includes(c) && !p.includes(c))]; // nowe kategorie domyślnie włączone
+    localStorage.setItem('notify-known', JSON.stringify(PUSH_CATS.map(c => c[0]))); copied = localStorage.getItem('notify-copied'); } catch (e) {}
   const json = () => JSON.stringify({ ...sub.toJSON(), prefs });
   box.innerHTML = `<p style="margin-top:0"><b>Powiadomienia są włączone na tym telefonie.</b> Wybierz, o czym chcesz dostawać wiadomości:</p>
    <div class="pcats">${PUSH_CATS.map(([id, lab, d]) => `<label><input type="checkbox" value="${id}"${prefs.includes(id) ? ' checked' : ''}> <span><b>${esc(lab)}</b> <small class="note">${esc(d)}</small></span></label>`).join('')}</div>
