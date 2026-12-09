@@ -1,6 +1,7 @@
 // Szybka aktualizacja (co ok. 30–60 min): bieżące kursy surowców (data/live.json) oraz akcje Anthropic (ANT)
 // z notowaniami przed i po sesji. Modele i sygnały liczy raz dziennie update.mjs (z cen zamknięcia).
-// Powiadomienie, gdy zmiana względem poprzedniego zamknięcia przekroczy kolejny próg 5% (raz na próg dziennie).
+// Powiadomienia, gdy zmiana względem poprzedniego zamknięcia przekroczy kolejny próg (raz na próg dziennie, osobno w górę i w dół):
+// ANT co 5%, surowce co 2% (od 09.12.2026).
 import { readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -34,6 +35,33 @@ export function liveCandidates(sym, day, n = 3) {
   for (let k = 0; k < 24 && out.length < n; k++, m++) { if (m > 11) { m = 0; y++; } if (c[0].includes('FGHJKMNQUVXZ'[m])) out.push(sym.slice(0, 2) + 'FGHJKMNQUVXZ'[m] + String(y % 100).padStart(2, '0') + c[1]); }
   return out;
 }
+// części powiadomienia dopisywane do wspólnego pliku (notify.mjs łączy je i filtruje według wyboru w aplikacji)
+async function addParts(parts, at) {
+  if (!parts.length) return;
+  const file = join(tmpdir(), 'kakao-notify.json');
+  let old = null; try { old = JSON.parse(await readFile(file, 'utf8')); } catch {}
+  await writeFile(file, JSON.stringify({ parts: [...(old?.parts || []), ...parts], at })).catch(() => {});
+  console.log('Powiadomienie:', parts.map(p => p.short).join(', '));
+}
+// alerty ruchu kursu surowców: kolejne progi 2% od poprzedniego zamknięcia
+const MOVE = 0.02, MOVE_INFO = { kakao: ['Kakao', 'USD/t', 0], kawa: ['Kawa', 'USc/lb', 2], cukier: ['Cukier', 'USc/lb', 2], ropa: ['Ropa WTI', 'USD/bbl', 2], gaz: ['Gaz ziemny', 'USD/MMBtu', 3] };
+export function moveAlerts(items, alerts) {
+  const parts = [], st = { ...(alerts || {}) };
+  for (const [id, it] of Object.entries(items)) {
+    const info = MOVE_INFO[id]; if (!info || !it?.prev || it.price == null) continue;
+    const ch = it.price / it.prev - 1, lvl = Math.round(Math.trunc(ch / MOVE) * MOVE * 100) / 100;
+    let a = st[id]; if (!a || a.ref !== it.prev || a.sym !== it.sym) a = { ref: it.prev, sym: it.sym, up: 0, dn: 0 };
+    if ((lvl > 0 && lvl > a.up) || (lvl < 0 && lvl < a.dn)) {
+      if (lvl > 0) a = { ...a, up: lvl }; else a = { ...a, dn: lvl };
+      const [name, unit, dec] = info, fmt = v => v.toFixed(dec).replace('.', ','), pc = (ch > 0 ? '+' : '−') + Math.abs(ch * 100).toFixed(1).replace('.', ',') + '%';
+      const hm = new Date(it.time * 1000).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Warsaw' });
+      parts.push({ cat: 'ruch_' + id, title: `${name}: ${pc} od zamknięcia`, short: `${name} ${pc}`,
+        body: `${name}: kurs ${fmt(it.price)} ${unit} (${pc}) wobec ${fmt(it.prev)} na poprzednim zamknięciu, notowanie z ${hm} (${it.name}).` });
+    }
+    st[id] = a;
+  }
+  return { parts, alerts: st };
+}
 export async function updateLive(now = Date.now()) {
   let prev = {}; try { prev = JSON.parse(await readFile(LIVE, 'utf8')); } catch {}
   const items = { ...(prev.items || {}) }; let changed = false;
@@ -55,7 +83,9 @@ export async function updateLive(now = Date.now()) {
     } catch (e) { console.error('live', id, e.message); }
   }
   if (!changed) { console.log('Kursy bieżące bez zmian'); return; }
-  await writeFile(LIVE, JSON.stringify({ updated: new Date(now).toISOString(), items }));
+  const mv = moveAlerts(items, prev.alerts);
+  await writeFile(LIVE, JSON.stringify({ updated: new Date(now).toISOString(), items, alerts: mv.alerts }));
+  await addParts(mv.parts, new Date(now).toISOString());
   console.log('Zapisano live.json', Object.fromEntries(Object.entries(items).map(([k, v]) => [k, v.price])));
 }
 
@@ -81,8 +111,7 @@ export async function main(now = Date.now()) {
   if (Math.abs(lvl) >= STEP && (Math.sign(lvl) !== Math.sign(alert.level) || Math.abs(lvl) > Math.abs(alert.level))) {
     alert = { date: dk, level: +lvl.toFixed(2) };
     const msg = { title: `Anthropic (ANT): ${change > 0 ? '+' : ''}${f2(change * 100)}%`, body: `Kurs ${f2(last[1])} USD (${session}) wobec ${f2(refRow[1])} USD na zamknięciu ${new Date(refRow[0] * DAY).toISOString().slice(0, 10).split('-').reverse().join('.')}.`, at: new Date(now).toISOString() };
-    await writeFile(join(tmpdir(), 'kakao-notify.json'), JSON.stringify({ parts: [{ cat: 'ant', title: msg.title, short: msg.title, body: msg.body }], at: msg.at })).catch(() => {});
-    console.log('Powiadomienie:', msg.title);
+    await addParts([{ cat: 'ant', title: msg.title, short: msg.title, body: msg.body }], msg.at);
   }
   const out = { updated: new Date(now).toISOString(), symbol: SYM, name: m.longName || 'Anthropic, PBC', exchange: m.fullExchangeName || 'Nasdaq', currency: m.currency || 'USD',
     firstTrade: m.firstTradeDate, gmtoffset: gmt, last: { price: last[1], time: last[0], session }, ref: { price: refRow[1], day: refRow[0] }, change,
