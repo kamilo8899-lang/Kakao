@@ -55,7 +55,9 @@ async function yahoo(sym, fromDay) {
   // ostatnia sesja bywa bez kursu zamknięcia (jest tylko w meta.regularMarketPrice) – uzupełniamy ją
   const L = rows.at(-1), m = r.meta || {};
   if (L && L.c == null && m.regularMarketPrice != null && m.regularMarketTime && Math.floor(m.regularMarketTime / 86400) === L.day) { L.c = m.regularMarketPrice; L.a = m.regularMarketPrice; }
-  return { meta: r.meta, rows: rows.filter(e => e.c != null) };
+  // przed 20:00 UTC pomijamy niepełną świecę bieżącej sesji (poranna aktualizacja)
+  const open = new Date().getUTCHours() < 20 ? dayOf(Date.now()) : Infinity;
+  return { meta: r.meta, rows: rows.filter(e => e.c != null && e.day < open) };
 }
 function candidates(sym, day, n = 3) {
   const c = CONTRACTS[sym.slice(0, 2)]; if (!c) return [];
