@@ -3,11 +3,16 @@ name: Aktualizacja danych
 on:
   schedule:
     - cron: '17 22 * * 1-5'   # dni robocze po zamknięciu sesji ICE (23:17 czasu polskiego zimą)
-    - cron: '17 9 * * 6'      # sobota rano – na wypadek opóźnionego raportu CFTC
+    - cron: '17 9 * * 6'      # sobota rano – na wypadek opóźnionego raportu CFTC; podsumowanie tygodnia
+    - cron: '47 5 * * 2-6'    # wt–sob rano – zamknięcia ropy i gazu (NYMEX) z poprzedniego dnia
   workflow_dispatch:
     inputs:
       test_push:
         description: 'Wyślij testowe powiadomienie na iPhone'
+        type: boolean
+        default: false
+      summary:
+        description: 'Utwórz podsumowanie tygodnia teraz'
         type: boolean
         default: false
 
@@ -36,6 +41,11 @@ jobs:
       - name: Skaner okazji (surowce i spółki GPW)
         continue-on-error: true
         run: node scripts/scan.mjs
+      - name: Podsumowanie tygodnia (sobota)
+        continue-on-error: true
+        env:
+          SUMMARY_FORCE: ${{ inputs.summary }}
+        run: node scripts/summary.mjs
       - name: Zapisz zmiany
         run: |
           git config user.name "kakao-bot"
