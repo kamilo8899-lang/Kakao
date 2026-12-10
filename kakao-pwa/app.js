@@ -374,7 +374,8 @@ const standalone = () => matchMedia('(display-mode: standalone)').matches || nav
 const PUSH_CATS = [['kakao', 'Kakao', 'zmiana sygnału (model sprawdzony)'], ['kawa', 'Kawa', 'zmiana sygnału eksperymentalnego'], ['cukier', 'Cukier', 'zmiana sygnału eksperymentalnego'],
   ['ropa', 'Ropa', 'zmiana sygnału eksperymentalnego'], ['gaz', 'Gaz', 'zmiana sygnału eksperymentalnego'], ['ant', 'Anthropic', 'ruch kursu o kolejne 5% w ciągu dnia'],
   ['okazje_gpw', 'Okazje – spółki GPW', 'nowe ustawienia techniczne'], ['okazje_sur', 'Okazje – surowce', 'nowe ustawienia techniczne'],
-  ...[['kakao', 'Kakao'], ['kawa', 'Kawa'], ['cukier', 'Cukier'], ['ropa', 'Ropa'], ['gaz', 'Gaz']].map(([id, n]) => ['ruch_' + id, n + ' – ruch ±2%', 'kurs zmienia się o kolejne 2% od poprzedniego zamknięcia (w górę lub w dół)'])];
+  ...[['kakao', 'Kakao'], ['kawa', 'Kawa'], ['cukier', 'Cukier'], ['ropa', 'Ropa'], ['gaz', 'Gaz']].map(([id, n]) => ['ruch_' + id, n + ' – ruch ±2%', 'kurs zmienia się o kolejne 2% od poprzedniego zamknięcia (w górę lub w dół)']),
+  ['tydzien', 'Podsumowanie tygodnia', 'w sobotę: sygnały na nowy tydzień, wyniki dziennika i największe ruchy tygodnia']];
 async function renderPush(msg) {
   const box = $('push');
   const ok = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
