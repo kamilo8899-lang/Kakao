@@ -9,10 +9,10 @@ export const VAPID_PUBLIC = 'BCfSbjg5zeANFMxuvG4WePtJkOgnXl84b0RbTWjlcPEoHvJKD28
 
 // Kategorie powiadomień (wybierane w aplikacji, zapisane w polu prefs sekretu PUSH_SUBSCRIPTION)
 export const CATS = { kakao: 'Kakao', kawa: 'Kawa', cukier: 'Cukier', ropa: 'Ropa', gaz: 'Gaz', ant: 'Anthropic', okazje_gpw: 'Okazje – spółki GPW', okazje_sur: 'Okazje – surowce',
-  ruch_kakao: 'Kakao – ruch ±2%', ruch_kawa: 'Kawa – ruch ±2%', ruch_cukier: 'Cukier – ruch ±2%', ruch_ropa: 'Ropa – ruch ±2%', ruch_gaz: 'Gaz – ruch ±2%' };
+  ruch_kakao: 'Kakao – ruch ±2%', ruch_kawa: 'Kawa – ruch ±2%', ruch_cukier: 'Cukier – ruch ±2%', ruch_ropa: 'Ropa – ruch ±2%', ruch_gaz: 'Gaz – ruch ±2%', tydzien: 'Podsumowanie tygodnia' };
 
 const URLS = { kakao: './#kakao', kawa: './#kawa', cukier: './#cukier', ropa: './#ropa', gaz: './#gaz', ant: 'ant.html', okazje_gpw: 'okazje.html', okazje_sur: 'okazje.html',
-  ruch_kakao: './#kakao', ruch_kawa: './#kawa', ruch_cukier: './#cukier', ruch_ropa: './#ropa', ruch_gaz: './#gaz' };
+  ruch_kakao: './#kakao', ruch_kawa: './#kawa', ruch_cukier: './#cukier', ruch_ropa: './#ropa', ruch_gaz: './#gaz', tydzien: 'pulpit.html' };
 
 export async function payload(test, prefs) {
   if (test) return { title: 'Notowania: test powiadomień', body: 'Powiadomienia działają.' + (Array.isArray(prefs) ? ' Wybrane: ' + (prefs.map(c => CATS[c] || c).join(', ') || 'żadne') + '.' : ' Dostaniesz wiadomość, gdy model zmieni sygnał.') };
