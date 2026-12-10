@@ -44,8 +44,12 @@ async function yahoo(sym, fromDay) {
   try { j = await getJSON('https://query1.finance.yahoo.com' + path); }
   catch { j = await getJSON('https://query2.finance.yahoo.com' + path); }
   const r = j.chart.result[0], q = r.indicators.quote[0];
-  return { meta: r.meta, rows: lastClose(r, r.timestamp.map((t, i) => ({ day: dayOf(t * 1000 + 6 * 3600e3), c: q.close[i], v: q.volume?.[i] ?? 0 }))).filter(e => e.c != null) };
+  return { meta: r.meta, rows: lastClose(r, r.timestamp.map((t, i) => ({ day: dayOf(t * 1000 + 6 * 3600e3), c: q.close[i], v: q.volume?.[i] ?? 0 }))).filter(e => e.c != null && e.day < openDay()) };
 }
+// Przed 20:00 UTC bieżąca sesja jeszcze trwa (poranna aktualizacja) – jej niepełną świecę pomijamy.
+// Po 20:00 UTC sesje ICE są zamknięte; NYMEX po 23:00 UTC otwiera już kolejną sesję, dlatego zamknięcie
+// poprzedniego dnia uzupełnia poranna aktualizacja (od 10.12.2026).
+export function openDay(now = Date.now()) { return new Date(now).getUTCHours() < 20 ? dayOf(now) : Infinity; }
 // Yahoo często podaje ostatnią sesję z pustym kursem zamknięcia (jest tylko w meta.regularMarketPrice) – uzupełniamy ją
 function lastClose(r, rows) {
   const L = rows.at(-1), m = r.meta || {};
