@@ -18,6 +18,15 @@ const dPL = s => s ? s.slice(0, 10).split('-').reverse().join('.') : '';
 const hm = t => new Date(t).toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Warsaw' });
 const get = (f, force) => fetch(f + (force ? '?t=' + Date.now() : ''), { cache: force ? 'reload' : 'no-cache' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
 
+// mini-wykres ostatnich ok. 22 sesji (1 miesiąc); kolor wg zmiany w tym okresie
+function spark(rows, extra) {
+  const v = (rows || []).slice(-22).map(r => r[1]); if (extra != null) v.push(extra);
+  if (v.length < 3) return '<span class="sp"></span>';
+  const W = 64, H = 26, mn = Math.min(...v), mx = Math.max(...v), rg = mx - mn || 1;
+  const pts = v.map((y, i) => (i / (v.length - 1) * W).toFixed(1) + ',' + (H - 2 - (y - mn) / rg * (H - 4)).toFixed(1)).join(' ');
+  const up = v.at(-1) >= v[0];
+  return `<svg class="sp" viewBox="0 0 ${W} ${H}" aria-label="Ostatni miesiąc: ${esc(pct(v.at(-1) / v[0] - 1))}"><polyline points="${pts}" fill="none" stroke="${up ? 'var(--upc)' : 'var(--dnc)'}" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+}
 function comRow(I, J, live) {
   if (!J?.price?.rows?.length) return `<li><a class="rw" href="./#${I.id}"><span class="n">${esc(I.name)}</span><span class="p">–</span><span class="s">brak danych</span><span></span></a></li>`;
   const R = J.price.rows, it = live?.items?.[I.id], useLive = it && it.time * 1000 > Date.parse(J.price.asOf);
@@ -31,13 +40,13 @@ function comRow(I, J, live) {
       + `<span class="v${I.tier === 'sprawdzony' ? ' good' : ''}">${esc(I.tier)}</span>`;
   }
   const ch = prev ? price / prev - 1 : null;
-  return `<li><a class="rw" href="./#${I.id}"><span class="n">${esc(I.name)} <small class="note">${esc(I.unit)}</small></span><span class="p">${esc(nfd(I.dec).format(price))}</span>
+  return `<li><a class="rw" href="./#${I.id}"><span class="n">${esc(I.name)} <small class="note">${esc(I.unit)}</small></span>${spark(R, useLive ? price : null)}<span class="p">${esc(nfd(I.dec).format(price))}</span>
     <span class="s">${sig}<br>${esc(when)}${J.price.roll ? ' · ' + esc(J.price.roll.name) : ''}</span><span class="c ${cl(ch)}">${esc(pct(ch))}</span></a></li>`;
 }
 function antRow(A) {
   if (!A?.last) return '<li class="empty">Brak danych.</li>';
   const n2 = nfd(2);
-  return `<li><a class="rw" href="ant.html"><span class="n">Anthropic <small class="note">USD · Nasdaq</small></span><span class="p">${esc(n2.format(A.last.price))}</span>
+  return `<li><a class="rw" href="ant.html"><span class="n">Anthropic <small class="note">USD · Nasdaq</small></span>${spark(A.daily, A.last.price)}<span class="p">${esc(n2.format(A.last.price))}</span>
     <span class="s">${esc(A.last.session)} · ${esc(hm(A.last.time * 1000))}<br>od zamknięcia ${esc(dPL(new Date(A.ref.day * DAY).toISOString()))} (${esc(n2.format(A.ref.price))})</span><span class="c ${cl(A.change)}">${esc(pct(A.change))}</span></a></li>`;
 }
 function okz(O) {
@@ -70,7 +79,9 @@ function journal(list) {
 
 async function load(force) {
   document.body.classList.add('loading');
-  const [live, A, O, ...C] = await Promise.all([get('data/live.json', force), get('data/ant.json', force), get('data/okazje.json', force), ...COM.map(I => get(I.file, force))]);
+  const [live, A, O, W, ...C] = await Promise.all([get('data/live.json', force), get('data/ant.json', force), get('data/okazje.json', force), get('data/podsumowanie.json', force), ...COM.map(I => get(I.file, force))]);
+  $('wk').hidden = !W?.lines?.length;
+  if (W?.lines?.length) { $('wkd').textContent = 'Z ' + hm(W.created); $('wkl').innerHTML = W.lines.map(l => `<li>${esc(l)}</li>`).join(''); }
   $('com').innerHTML = COM.map((I, k) => comRow(I, C[k], live)).join('');
   $('ant').innerHTML = antRow(A);
   $('okz').innerHTML = okz(O);
