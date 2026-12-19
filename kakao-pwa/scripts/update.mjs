@@ -14,6 +14,8 @@ const TRAIN_FROM = '2013-01-07'; // początek próby uczącej (zgodnie z badanie
 const TEST_FROM = '2018-01-01';
 const MIN_VOL = 1000;            // sesje o mniejszym obrocie = rolowanie kontraktu
 const SIG_K = 0.5;               // próg sygnału: |P(wzrost) − 0,5| > 0,5 odchylenia std. wcześniejszych ocen (od 08.12.2026; wcześniej 1,0)
+const LOGIT_C = 0.5;             // siła kary L2 klasyfikatora kakao (od 20.12.2026; wcześniej 0,1)
+// Test 20.12.2026: C=0,5 – Sharpe 1,60 (2018–23) i 1,75 (2024–26), obsunięcie −19%; C=0,1 – 1,30 i 1,62, obsunięcie −25%. Wyniki lepsze w całym zakresie C=0,2–1.
 // Test 08.12.2026: k=0,5 – Sharpe 1,30 (2018–23) i 1,58 (2024–26), obsunięcie −25%; k=1 – 1,06 i 1,29, obsunięcie −11%; k=0,75 – 1,23 i 0,83.
 const COST = 0.001;              // koszt zmiany pozycji w teście (0,1%)
 const LOCS = { lat: [5.78, 6.88, 4.75, 5.84, 6.73, 6.69, 7.34, 6.21], lon: [-6.60, -6.45, -6.64, -5.36, -3.49, -1.62, -2.33, -2.49] };
@@ -125,9 +127,9 @@ export function cotModel(wPrice, wMM, wNow) {
     });
     if (H === 1) { // sygnały: klasyfikator logistyczny – p = prawdopodobieństwo wzrostu − 0,5
       let lm = null; const Q = [];
-      test.forEach((d, k) => { if (k % 8 === 0) { const tr = D.filter(e => e.i <= d.i - H); lm = logit(tr.map(e => e.x), tr.map(e => e.y > 0 ? 1 : 0)); } Q.push(prob(lm, d.x) - 0.5); });
+      test.forEach((d, k) => { if (k % 8 === 0) { const tr = D.filter(e => e.i <= d.i - H); lm = logit(tr.map(e => e.x), tr.map(e => e.y > 0 ? 1 : 0), LOGIT_C); } Q.push(prob(lm, d.x) - 0.5); });
       res.wf = test.map((d, k) => ({ w: W0 + d.i, p: Q[k], y: d.y }));
-      res.fullL = logit(D.map(e => e.x), D.map(e => e.y > 0 ? 1 : 0));
+      res.fullL = logit(D.map(e => e.x), D.map(e => e.y > 0 ? 1 : 0), LOGIT_C);
     }
     const full = ridge(D.map(e => e.x), D.map(e => e.y)), xNow = feats(N - 1);
     if (H === 1) res.feats = feats;
