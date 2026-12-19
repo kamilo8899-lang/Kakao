@@ -77,6 +77,55 @@ function journal(list) {
   $('jr').innerHTML = rows.join('');
 }
 
+// ---------- ostrzeżenia o problemach (dane, aktualizacje w GitHubie) ----------
+const REPO = 'kamilo8899-lang/Kakao';
+const short = e => String(e).replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().slice(0, 160);
+async function ghRuns() {
+  try {
+    const r = await fetch(`https://api.github.com/repos/${REPO}/actions/runs?per_page=20`, { cache: 'no-store' });
+    if (!r.ok) return [];
+    const last = {};
+    for (const x of (await r.json()).workflow_runs || []) if (x.status === 'completed' && !last[x.name] && !/pages/i.test(x.name)) last[x.name] = x;
+    return Object.values(last).filter(x => x.conclusion === 'failure');
+  } catch { return []; }
+}
+async function warnings(C, O, live) {
+  const W = [], now = Date.now();
+  COM.forEach((I, k) => (C[k]?.errors || []).forEach(e => W.push(`${I.name}: ${short(e)}`)));
+  (O?.errors || []).filter(e => !/brak aktualnych notowań/.test(e)).forEach(e => W.push(`Okazje – ${short(e)}`)); // instrumenty bez notowań widać w zakładce Okazje
+  const newest = Math.max(0, ...C.map(c => Date.parse(c?.updated || 0) || 0));
+  if (newest && now - newest > 72 * 3600e3) W.push(`Notowania surowców nie były aktualizowane od ${hm(newest)}.`);
+  const d = new Date(now), h = +d.toLocaleString('en-GB', { hour: 'numeric', hour12: false, timeZone: 'Europe/Warsaw' }), wd = d.getUTCDay();
+  if (live?.updated && wd >= 1 && wd <= 5 && h >= 10 && h <= 22 && now - Date.parse(live.updated) > 4 * 3600e3) W.push(`Kursy bieżące nie odświeżają się od ${hm(live.updated)}.`);
+  for (const x of await ghRuns()) W.push(`<a href="${esc(x.html_url)}">${esc(x.name)}</a> z ${esc(hm(x.created_at))} zakończyła się błędem – jeśli dotyczy powiadomień, sprawdź sekret PUSH_SUBSCRIPTION.`);
+  return W;
+}
+function renderWarn(W) {
+  $('warn').hidden = !W.length;
+  $('warnl').innerHTML = W.map(w => `<li>${w.startsWith('<a ') ? w : esc(w)}</li>`).join('');
+}
+
+// ---------- lista obserwowanych (instrumenty ze skanera okazji) ----------
+const WL_KEY = 'watchlist';
+const wlGet = () => { try { const v = JSON.parse(localStorage.getItem(WL_KEY)); return Array.isArray(v) ? v : []; } catch { return []; } };
+const wlSet = v => { try { localStorage.setItem(WL_KEY, JSON.stringify(v)); } catch {} };
+const pnf = v => new Intl.NumberFormat('pl-PL', { maximumFractionDigits: v >= 1000 ? 0 : v >= 10 ? 2 : 3, minimumFractionDigits: v >= 1000 ? 0 : 2 }).format(v);
+function renderWatch(O) {
+  const U = O?.universe || [], sel = wlGet(), by = Object.fromEntries(U.map(u => [u.id, u]));
+  const rows = sel.map(id => by[id]).filter(Boolean);
+  $('wl').innerHTML = rows.length ? rows.map(u => `<li><a class="rw" href="okazje.html"><span class="n">${esc(u.name)} <small class="note">${esc(u.unit)}</small></span>${spark((u.sp || []).map((v, i) => [i, v]))}<span class="p">${esc(pnf(u.price))}</span>
+    <span class="s">tydzień ${esc(pct(u.w1))} · miesiąc ${esc(pct(u.m1))} · RSI ${esc(String(u.rsi).replace('.', ','))}${u.trend26 ? ' · trend ▲' : ' · trend ▼'}<br>zamknięcie ${esc(dPL(u.day))}</span><span class="c ${cl(u.d1)}">${esc(pct(u.d1))}</span></a></li>`).join('')
+    : '<li class="empty">Nie obserwujesz jeszcze żadnych instrumentów. Rozwiń „Edytuj listę”, żeby dodać spółki GPW lub surowce.</li>';
+  if (!$('wle').open) return;
+  const grp = (g, lab) => `<h3>${lab}</h3><div class="wlg">${U.filter(u => u.group === g).sort((a, b) => a.name.localeCompare(b.name, 'pl')).map(u => `<label><input type="checkbox" value="${esc(u.id)}"${sel.includes(u.id) ? ' checked' : ''}> ${esc(u.name)}</label>`).join('')}</div>`;
+  $('wlc').innerHTML = grp('akcje', 'Spółki GPW') + grp('surowce', 'Surowce');
+  $('wlc').querySelectorAll('input').forEach(cb => cb.addEventListener('change', () => {
+    const cur = wlGet().filter(x => x !== cb.value); if (cb.checked) cur.push(cb.value); wlSet(cur); renderWatch(O);
+  }));
+}
+let lastO = null;
+$('wle').addEventListener('toggle', () => renderWatch(lastO));
+
 async function load(force) {
   document.body.classList.add('loading');
   const [live, A, O, W, ...C] = await Promise.all([get('data/live.json', force), get('data/ant.json', force), get('data/okazje.json', force), get('data/podsumowanie.json', force), ...COM.map(I => get(I.file, force))]);
@@ -86,7 +135,9 @@ async function load(force) {
   $('ant').innerHTML = antRow(A);
   $('okz').innerHTML = okz(O);
   gpw(O);
+  lastO = O; renderWatch(O);
   journal(COM.map((I, k) => [I, C[k]]));
+  warnings(C, O, live).then(renderWarn);
   const ups = [live?.updated, A?.updated, O?.updated, ...C.map(c => c?.updated)].filter(Boolean).sort();
   const miss = COM.filter((_, k) => !C[k]).length + (A ? 0 : 1) + (O ? 0 : 1);
   $('upd').textContent = (ups.length ? 'Najnowsze dane: ' + hm(ups.at(-1)) : 'Nie udało się wczytać danych.') + (miss && ups.length ? ` · brak ${miss} plików` : '') + (navigator.onLine === false ? ' · tryb offline' : '');
