@@ -236,6 +236,7 @@ export function variantSignal(wPrice, wMM, wNow, V) {
 // Rozliczenie: kurs zamknięcia w dniu wejścia i 7 dni później (ostatnia sesja do tej daty).
 export function journal(prevJ, sg, rows, today) {
   const J = (prevJ || []).map(e => ({ ...e }));
+  if (!rows?.length) return J;
   if (sg?.next) {
     const f = sg.next.from, fd = dayOf(Date.parse(f)); let e = J.find(x => x.from === f);
     if (!e) { e = { from: f }; J.push(e); }
@@ -277,6 +278,9 @@ async function activeContract(sym, fromDay) {
 async function getPrices(sym = 'CC=F', dec = 0) {
   const rnd = v => +v.toFixed(dec);
   const { meta, rows } = await yahoo(sym, dayOf(Date.parse('2010-01-01')));
+  // Yahoo bywa chwilowo uszkodzone (np. 19.12.2026 CC=F zwracało 1 sesję zamiast historii od 2010 r.) –
+  // wtedy przerywamy: zostaje poprzednia wersja notowań, modelu i sygnału
+  if (rows.length < 500) throw new Error(`Yahoo zwróciło niepełną historię ${sym} (${rows.length} sesji) – zostają poprzednie dane`);
   let liquid = rows.filter(e => e.v >= MIN_VOL), asOf = meta.regularMarketTime, roll = null;
   // okres dostawy: brak sesji z obrotem od kilku dni albo co najmniej 3 z ostatnich 10 sesji bez obrotu
   // (Yahoo potrafi wtedy pokazać pojedynczą sesję z innego kontraktu – nie może ona blokować przejścia)
