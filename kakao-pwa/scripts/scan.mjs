@@ -190,7 +190,8 @@ export async function main(now = Date.now()) {
     const s130 = sma(pa, 130), trendUp = pa[n - 1] > s130[n - 1];
     const recent = x.ev.filter(e => e.i >= n - 3).map(e => ({ k: e.k, day: iso(x.rows[e.i].day), ...SETUPS[e.k], hist: hist[x.group][e.k] || null }));
     universe.push({ id: x.id, name: x.name, group: x.group, unit: x.unit, price: +c[n - 1].toPrecision(6), day: iso(x.rows[n - 1].day), d1: ch(1), w1: ch(5), m1: ch(21), y1: ch(252),
-      rsi: +x.r[n - 1].toFixed(1), above200: pa[n - 1] > x.s200[n - 1], trend26: trendUp, contract: x.note || null, setups: recent.map(s => s.k) });
+      rsi: +x.r[n - 1].toFixed(1), above200: pa[n - 1] > x.s200[n - 1], trend26: trendUp, contract: x.note || null, setups: recent.map(s => s.k),
+      sp: c.slice(-22).map(v => +v.toPrecision(5)) }); // ostatnie ok. 22 sesje – mini-wykres na liście obserwowanych
     for (const s of recent) setups.push({ id: x.id, name: x.name, group: x.group, unit: x.unit, price: +c[n - 1].toPrecision(6), ...s });
   }
   const signals = await modelSignals();
