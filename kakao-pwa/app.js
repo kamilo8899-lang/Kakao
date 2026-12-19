@@ -521,7 +521,7 @@ async function loadData(force) {
     FUND = { asof: fmtT(J.updated).slice(0, 10), cot: J.cot, dxy: J.dxy, wx: J.wx, fresh: J.fresh || {}, journal: J.journal || [], factors: J.factors || {} };
     note = 'notowania do ' + fmtT(J.price.asOf) + (J.price.roll ? ' · kontrakt ' + J.price.roll.name : '');
     render();
-    renderLive(force, J.price.asOf);
+    renderLive(force, J.price.asOf); renderNews(force);
     const stale = Object.entries(FUND.fresh).filter(([, v]) => !v).map(([k]) => ({ price: 'notowania', cot: 'CFTC', dxy: 'dolar', wx: 'pogoda' }[k]));
     $('upd').textContent = 'Aktualizacja: ' + fmtT(J.updated) + (stale.length ? ' · z poprzedniej aktualizacji: ' + stale.join(', ') : '') + (navigator.onLine === false ? ' · tryb offline' : '');
   } catch (e) {
@@ -529,16 +529,82 @@ async function loadData(force) {
   } finally { document.body.classList.remove('loading'); }
 }
 // kurs bieżący (co ok. 30–60 min z data/live.json) – modele i sygnały liczone są z cen zamknięcia
+const hmW = t => new Date(t * 1000).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Warsaw' });
+const dmW = t => new Date(t * 1000).toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit', timeZone: 'Europe/Warsaw' });
+function intraSvg(it) { // wykres dnia: przebieg ostatniej sesji co 15 min
+  const P = it.intra, vals = P.map(e => e[1]).concat(it.prev != null ? [it.prev] : []), lo = Math.min(...vals), hi = Math.max(...vals), sp = hi - lo || 1;
+  const t0 = P[0][0], t1 = P[P.length - 1][0], X = t => t1 > t0 ? (t - t0) / (t1 - t0) * 300 : 150, Y = v => 4 + (hi - v) / sp * 62;
+  const last = P[P.length - 1][1], ch = it.prev ? (last / it.prev - 1) * 100 : null, col = ch == null || ch >= 0 ? '#69db7c' : '#ff8787';
+  let g = `<svg viewBox="0 0 300 70" preserveAspectRatio="none" role="img" aria-label="Przebieg ostatniej sesji">`;
+  if (it.prev != null) g += `<line x1="0" x2="300" y1="${Y(it.prev).toFixed(1)}" y2="${Y(it.prev).toFixed(1)}" stroke="#f6ece4" stroke-opacity=".35" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>`;
+  g += `<polyline points="${P.map(e => X(e[0]).toFixed(1) + ',' + Y(e[1]).toFixed(1)).join(' ')}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>`;
+  return `<div class="intra"><small>Sesja ${esc(dmW(t1))}${ch != null ? ` · ${esc(pf.format(ch))}% od poprzedniego zamknięcia (linia przerywana)` : ''} · min ${nf.format(Math.min(...P.map(e => e[1])))}, maks ${nf.format(Math.max(...P.map(e => e[1])))}</small>${g}<div class="ilab"><span>${esc(hmW(t0))}</span><span>czas warszawski, co 15 min</span><span>${esc(hmW(t1))}</span></div></div>`;
+}
+let LIVE = null;
 async function renderLive(force, asOf) {
   const el = $('live'); if (!el) return;
   try {
     const L = await fetch('data/live.json' + (force ? '?t=' + Date.now() : ''), { cache: force ? 'reload' : 'no-cache' }).then(r => (r.ok ? r.json() : null));
+    LIVE = L; renderTerm();
     const it = L && L.items && L.items[INST.id];
-    if (!it || it.time * 1000 <= Date.parse(asOf)) { el.hidden = true; return; }
-    const ch = it.prev ? (it.price / it.prev - 1) * 100 : null;
-    el.innerHTML = `<b>Kurs bieżący: ${nf.format(it.price)} ${esc(INST.unit)}</b>${ch != null ? ` <span class="${ch >= 0 ? 'up' : 'dn'}">${esc(pf.format(ch))}% od poprzedniego zamknięcia</span>` : ''}<br><small>Notowanie z ${esc(fmtT(new Date(it.time * 1000).toISOString()))}. Prognoza i sygnały liczone są z cen zamknięcia, raz dziennie po sesji.</small>`;
-    el.hidden = false;
+    if (!it) { el.hidden = true; return; }
+    let h = '';
+    if (it.time * 1000 > Date.parse(asOf)) {
+      const ch = it.prev ? (it.price / it.prev - 1) * 100 : null;
+      h += `<b>Kurs bieżący: ${nf.format(it.price)} ${esc(INST.unit)}</b>${ch != null ? ` <span class="${ch >= 0 ? 'up' : 'dn'}">${esc(pf.format(ch))}% od poprzedniego zamknięcia</span>` : ''}<br><small>Notowanie z ${esc(fmtT(new Date(it.time * 1000).toISOString()))}. Prognoza i sygnały liczone są z cen zamknięcia, raz dziennie po sesji.</small>`;
+    }
+    if (it.intra && it.intra.length >= 3) h += intraSvg(it);
+    if (!h) { el.hidden = true; return; }
+    el.innerHTML = h; el.hidden = false;
   } catch { el.hidden = true; }
+}
+// krzywa terminowa kakao (z data/live.json)
+const MPL = ['sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis', 'gru'], mLab = c => MPL['FGHJKMNQUVXZ'.indexOf(c[0])] + ' ' + c.slice(1);
+const svg6 = $('c6'), tip6 = $('t6'); let g6 = null;
+function renderTerm() {
+  if (!svg6 || INST.id !== 'kakao') return;
+  const C = LIVE && LIVE.curve && LIVE.curve.kakao;
+  if (!C) { $('tsk').textContent = 'Brak danych o kolejnych kontraktach – pojawią się po najbliższej szybkiej aktualizacji.'; svg6.innerHTML = ''; $('tsn').textContent = ''; return; }
+  const st = { backwardation: 'Backwardation – dalsze kontrakty tańsze', contango: 'Contango – dalsze kontrakty droższe', 'płaska': 'Krzywa płaska' }[C.state] || C.state;
+  const H = C.hist || [], prevH = H.length > 1 ? H[H.length - 2] : null;
+  $('tsk').innerHTML = `<div class="tsk"><span>${esc(st)}</span></div><div class="tsk"><span>${esc(mLab(C.next))} wobec ${esc(mLab(C.front))}: <b>${esc(pct1(C.spread))}</b></span><span>w skali roku: <b>${esc(pct1(C.ann))}</b></span><span>${esc(mLab(C.farM))} wobec ${esc(mLab(C.front))}: <b>${esc(pct1(C.far))}</b></span></div>`
+    + (prevH ? `<p class="note" style="margin:0 0 6px">Poprzedni odczyt (${esc(dPL(prevH[0]))}): ${esc(pf.format(prevH[1]))}% między ${esc(mLab(prevH[3]))} a ${esc(mLab(prevH[2]))}.</p>` : '');
+  $('tsn').textContent = `Ceny ostatnich notowań kolejnych kontraktów ICE (${fmtT(new Date(C.time * 1000).toISOString())}); puste kółka – kontrakty o małym obrocie (poniżej 1000 w 5 sesjach), pomijane we wskaźniku. Backwardation zwykle towarzyszy napiętej bieżącej podaży, contango – podaży wystarczającej. Wskaźnik pokazywany jako kontekst: historia kontraktów jest za krótka, by sprawdzić go w modelu.`;
+  drawTerm();
+}
+function drawTerm() {
+  const C = LIVE && LIVE.curve && LIVE.curve.kakao, W = svg6.clientWidth, Hh = svg6.clientHeight; if (!C || !W) return;
+  const P = C.pts, pl = 52, pr = 14, pt = 12, pb = 24, lo = Math.min(...P.map(e => e.price)), hi = Math.max(...P.map(e => e.price)), pad = (hi - lo) * 0.15 || hi * 0.01;
+  const X = i => pl + (P.length > 1 ? i / (P.length - 1) : 0.5) * (W - pl - pr), Y = v => pt + (hi + pad - v) / (hi - lo + 2 * pad) * (Hh - pt - pb);
+  let g = '';
+  for (let k = 0; k <= 2; k++) { const v = lo - pad + (hi - lo + 2 * pad) * k / 2; g += `<line x1="${pl}" x2="${W - pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${pl - 6}" y="${Y(v) + 4}" text-anchor="end" font-size="12" fill="var(--mute)">${nf.format(v)}</text>`; }
+  const liq = P.map((e, i) => [e, i]).filter(([e]) => e.vol >= 1000);
+  g += `<path d="M${liq.map(([e, i]) => X(i).toFixed(1) + ' ' + Y(e.price).toFixed(1)).join('L')}" fill="none" stroke="var(--s1)" stroke-width="2"/>`;
+  P.forEach((e, i) => { const ok = e.vol >= 1000; g += `<circle cx="${X(i)}" cy="${Y(e.price)}" r="4.5" fill="${ok ? 'var(--s1)' : 'var(--bg)'}" stroke="var(--s1)" stroke-width="2"/>`;
+    if (W >= 360 || i % 2 === 0) g += `<text x="${X(i)}" y="${Hh - 6}" text-anchor="middle" font-size="12" fill="var(--mute)">${mLab(e.m)}</text>`; });
+  g += '<g id="hov6"></g>'; svg6.innerHTML = g; g6 = { X, Y, P };
+}
+if (svg6) {
+  svg6.addEventListener('pointermove', ev => { if (!g6) return; const b = svg6.getBoundingClientRect(), x = ev.clientX - b.left;
+    let i = 0, bd = Infinity; g6.P.forEach((e, k) => { const dd = Math.abs(g6.X(k) - x); if (dd < bd) { bd = dd; i = k; } });
+    const e = g6.P[i], px = g6.X(i), py = g6.Y(e.price);
+    svg6.querySelector('#hov6').innerHTML = `<circle cx="${px}" cy="${py}" r="7" fill="none" stroke="var(--mute)"/>`;
+    tip6.innerHTML = `<div>kontrakt ${esc(mLab(e.m))}</div><b>${nf.format(e.price)}</b> USD/t<br>obrót 5 sesji: ${nf.format(e.vol)}`; tip6.style.display = 'block';
+    const tw = tip6.offsetWidth; tip6.style.left = (px + 12 + tw > b.width ? px - tw - 12 : px + 12) + 'px'; tip6.style.top = '4px'; });
+  svg6.addEventListener('pointerleave', () => { tip6.style.display = 'none'; const h = svg6.querySelector('#hov6'); if (h) h.innerHTML = ''; });
+  new ResizeObserver(() => drawTerm()).observe(svg6);
+}
+// wiadomości o rynku kakao (data/news.json, co ok. 2 godziny)
+async function renderNews(force) {
+  const el = $('news'); if (!el || INST.id !== 'kakao') return;
+  try {
+    const N = await fetch('data/news.json' + (force ? '?t=' + Date.now() : ''), { cache: force ? 'reload' : 'no-cache' }).then(r => (r.ok ? r.json() : null));
+    if (!N || !N.items || !N.items.length) { el.innerHTML = '<li>Brak wiadomości – pojawią się po najbliższej szybkiej aktualizacji.</li>'; $('newsn').textContent = ''; return; }
+    const ago = s => { const h = (Date.now() - Date.parse(s)) / 36e5; return h < 1 ? 'przed chwilą' : h < 24 ? Math.round(h) + ' godz. temu' : fmtT(s).slice(0, 10); };
+    const li = n => `<li><a href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">${esc(n.t)}</a><small>${esc(n.src || '')} · ${esc(ago(n.at))}${(n.tags || []).map(t => `<span class="tg">${esc(t)}</span>`).join('')}</small></li>`;
+    el.innerHTML = N.items.slice(0, 10).map(li).join('') + (N.items.length > 10 ? `<li><details><summary>Starsze (${N.items.length - 10})</summary><ul class="news">${N.items.slice(10).map(li).join('')}</ul></details></li>` : '');
+    $('newsn').textContent = `Nagłówki w oryginale (j. angielski) z ostatnich 14 dni, wyszukiwane w Google News; lista odświeżana co ok. 2 godziny, ostatnio ${fmtT(N.updated)}. Treść artykułów należy do ich wydawców.`;
+  } catch { el.innerHTML = '<li>Nie udało się wczytać wiadomości.</li>'; }
 }
 $('refresh').addEventListener('click', async () => {
   const b = $('refresh'); b.disabled = true; b.textContent = 'Sprawdzam…';
