@@ -91,7 +91,9 @@ async function ghRuns() {
 }
 async function warnings(C, O, live) {
   const W = [], now = Date.now();
-  COM.forEach((I, k) => (C[k]?.errors || []).forEach(e => W.push(`${I.name}: ${short(e)}`)));
+  // ten sam błąd przy kilku surowcach (np. chwilowa awaria CFTC) – jedna pozycja z listą nazw
+  const byMsg = new Map(); COM.forEach((I, k) => (C[k]?.errors || []).forEach(e => { const m = short(e); byMsg.set(m, [...(byMsg.get(m) || []), I.name]); }));
+  byMsg.forEach((names, m) => W.push(`${names.join(', ')}: ${m}`));
   (O?.errors || []).filter(e => !/brak aktualnych notowań/.test(e)).forEach(e => W.push(`Okazje – ${short(e)}`)); // instrumenty bez notowań widać w zakładce Okazje
   const newest = Math.max(0, ...C.map(c => Date.parse(c?.updated || 0) || 0));
   if (newest && now - newest > 72 * 3600e3) W.push(`Notowania surowców nie były aktualizowane od ${hm(newest)}.`);
@@ -110,17 +112,17 @@ const WL_KEY = 'watchlist';
 const wlGet = () => { try { const v = JSON.parse(localStorage.getItem(WL_KEY)); return Array.isArray(v) ? v : []; } catch { return []; } };
 const wlSet = v => { try { localStorage.setItem(WL_KEY, JSON.stringify(v)); } catch {} };
 const pnf = v => new Intl.NumberFormat('pl-PL', { maximumFractionDigits: v >= 1000 ? 0 : v >= 10 ? 2 : 3, minimumFractionDigits: v >= 1000 ? 0 : 2 }).format(v);
-function renderWatch(O) {
+function renderWatch(O, list = true) {
   const U = O?.universe || [], sel = wlGet(), by = Object.fromEntries(U.map(u => [u.id, u]));
   const rows = sel.map(id => by[id]).filter(Boolean);
   $('wl').innerHTML = rows.length ? rows.map(u => `<li><a class="rw" href="okazje.html"><span class="n">${esc(u.name)} <small class="note">${esc(u.unit)}</small></span>${spark((u.sp || []).map((v, i) => [i, v]))}<span class="p">${esc(pnf(u.price))}</span>
     <span class="s">tydzień ${esc(pct(u.w1))} · miesiąc ${esc(pct(u.m1))} · RSI ${esc(String(u.rsi).replace('.', ','))}${u.trend26 ? ' · trend ▲' : ' · trend ▼'}<br>zamknięcie ${esc(dPL(u.day))}</span><span class="c ${cl(u.d1)}">${esc(pct(u.d1))}</span></a></li>`).join('')
     : '<li class="empty">Nie obserwujesz jeszcze żadnych instrumentów. Rozwiń „Edytuj listę”, żeby dodać spółki GPW lub surowce.</li>';
-  if (!$('wle').open) return;
+  if (!list || !$('wle').open) return;
   const grp = (g, lab) => `<h3>${lab}</h3><div class="wlg">${U.filter(u => u.group === g).sort((a, b) => a.name.localeCompare(b.name, 'pl')).map(u => `<label><input type="checkbox" value="${esc(u.id)}"${sel.includes(u.id) ? ' checked' : ''}> ${esc(u.name)}</label>`).join('')}</div>`;
   $('wlc').innerHTML = grp('akcje', 'Spółki GPW') + grp('surowce', 'Surowce');
   $('wlc').querySelectorAll('input').forEach(cb => cb.addEventListener('change', () => {
-    const cur = wlGet().filter(x => x !== cb.value); if (cb.checked) cur.push(cb.value); wlSet(cur); renderWatch(O);
+    const cur = wlGet().filter(x => x !== cb.value); if (cb.checked) cur.push(cb.value); wlSet(cur); renderWatch(O, false);
   }));
 }
 let lastO = null;
