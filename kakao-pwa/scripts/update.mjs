@@ -275,12 +275,27 @@ async function activeContract(sym, fromDay) {
   }
   return best;
 }
-async function getPrices(sym = 'CC=F', dec = 0) {
+// Zapasowe źródło (od 19.12.2026): gdy Yahoo psuje historię kontraktu ciągłego, do poprzednich notowań (prevRows)
+// dopisujemy zamknięcia aktywnego kontraktu (z korektą historii o stosunek cen z ostatniego wspólnego dnia).
+// Bez historii od 2010 r. model i sygnał nie są przeliczane (weekly = null) – zostaje ich poprzednia wersja.
+async function fallbackPrices(sym, dec, prevRows, n) {
+  const rnd = v => +v.toFixed(dec);
+  if (!prevRows?.length) throw new Error(`Yahoo zwróciło niepełną historię ${sym} (${n} sesji) i brak poprzednich notowań`);
+  const nx = await activeContract(sym, dayOf(Date.now()) - 10);
+  const oldBy = new Map(prevRows.map(([d, c]) => [d, c])), ov = nx && nx.rows.filter(e => e.v >= MIN_VOL && oldBy.has(e.day)).at(-1);
+  if (!ov) throw new Error(`Yahoo zwróciło niepełną historię ${sym} (${n} sesji), a aktywny kontrakt nie pokrywa się z poprzednimi notowaniami – zostają poprzednie dane`);
+  const k = ov.c / oldBy.get(ov.day);
+  const daily = [...prevRows.filter(([d]) => d <= ov.day).map(([d, c]) => [d, rnd(c * k)]), ...nx.rows.filter(e => e.day > ov.day && e.v >= MIN_VOL).map(e => [e.day, rnd(e.c)])];
+  console.log(sym + `: zapasowe źródło – ${nx.sym} od ${iso(ov.day)}, korekta ×${k.toFixed(5)}`);
+  return { daily, weekly: null, asOf: new Date((nx.meta.regularMarketTime || Date.now() / 1000) * 1000).toISOString(),
+    roll: { symbol: nx.sym, name: nx.meta.shortName || nx.sym, from: iso(ov.day), factor: +k.toFixed(5), fallback: true },
+    note: `Yahoo zwróciło niepełną historię ${sym} (${n} sesji) – kurs z kontraktu ${nx.meta.shortName || nx.sym}, model i sygnał z poprzedniej aktualizacji` };
+}
+async function getPrices(sym = 'CC=F', dec = 0, prevRows = null) {
   const rnd = v => +v.toFixed(dec);
   const { meta, rows } = await yahoo(sym, dayOf(Date.parse('2010-01-01')));
-  // Yahoo bywa chwilowo uszkodzone (np. 19.12.2026 CC=F zwracało 1 sesję zamiast historii od 2010 r.) –
-  // wtedy przerywamy: zostaje poprzednia wersja notowań, modelu i sygnału
-  if (rows.length < 500) throw new Error(`Yahoo zwróciło niepełną historię ${sym} (${rows.length} sesji) – zostają poprzednie dane`);
+  // Yahoo bywa chwilowo uszkodzone (np. 19.12.2026 CC=F zwracało 1 sesję zamiast historii od 2010 r.)
+  if (rows.length < 500) return fallbackPrices(sym, dec, prevRows, rows.length);
   let liquid = rows.filter(e => e.v >= MIN_VOL), asOf = meta.regularMarketTime, roll = null;
   // okres dostawy: brak sesji z obrotem od kilku dni albo co najmniej 3 z ostatnich 10 sesji bez obrotu
   // (Yahoo potrafi wtedy pokazać pojedynczą sesję z innego kontraktu – nie może ona blokować przejścia)
@@ -370,10 +385,11 @@ async function updateOther(I, wNow, today) {
   let prev = {}; try { prev = JSON.parse(await readFile(file, 'utf8')); } catch {}
   const out = { ...prev, id: I.id, name: I.name, unit: I.unit, updated: new Date().toISOString(), errors: [] };
   const step = async (name, fn) => { try { return await fn(); } catch (e) { out.errors.push(name + ': ' + e.message); console.error(I.id, name, e.message); return null; } };
-  const px = await step('notowania', () => getPrices(I.yahoo, I.dec));
+  const px = await step('notowania', () => getPrices(I.yahoo, I.dec, prev.price?.rows));
+  if (px?.note) out.errors.push('notowania: ' + px.note);
   if (px) out.price = { asOf: px.asOf, rows: px.daily, roll: px.roll };
   const mm = await step('CFTC', () => getCot(I.cftc));
-  if (px && mm) { const c = await step('model', async () => cotModel(px.weekly, mm, wNow)); if (c) out.cot = c;
+  if (px?.weekly && mm) { const c = await step('model', async () => cotModel(px.weekly, mm, wNow)); if (c) out.cot = c;
     const sg = await step('sygnał', async () => variantSignal(px.weekly, mm, wNow, I.sig)); if (out.cot) { const { hist, curve, ...st } = out.cot.signal; out.cot.signal = sg || { ...st, enabled: false }; } }
   out.fresh = { price: !!px, cot: !!mm };
   if (!out.price) return null;
@@ -396,10 +412,11 @@ export async function main() {
   let prev = {}; try { prev = JSON.parse(await readFile(OUT, 'utf8')); } catch {}
   const now = Date.now(), today = dayOf(now), wNow = weekOf(today), out = { ...prev, updated: new Date(now).toISOString(), errors: [] };
   const step = async (name, fn) => { try { return await fn(); } catch (e) { out.errors.push(name + ': ' + e.message); console.error(name, e); return null; } };
-  const px = await step('notowania', getPrices);
+  const px = await step('notowania', () => getPrices('CC=F', 0, prev.price?.rows));
+  if (px?.note) out.errors.push('notowania: ' + px.note);
   if (px) out.price = { asOf: px.asOf, rows: px.daily, roll: px.roll };
   const mm = await step('CFTC', getCot);
-  if (px && mm) { const c = await step('model', async () => cotModel(px.weekly, mm, wNow)); if (c) out.cot = c; }
+  if (px?.weekly && mm) { const c = await step('model', async () => cotModel(px.weekly, mm, wNow)); if (c) out.cot = c; }
   const dx = await step('dolar', getDxy); if (dx) out.dxy = dx;
   const on = await step('ENSO', getOni), gb = await step('funt', getGbp);
   out.factors = { ...(prev.factors || {}), ...(mm ? cotFactors(mm.extra) : {}), ...(on ? { oni: on } : {}), ...(gb ? { gbp: gb } : {}) };
