@@ -68,6 +68,8 @@ const NEWS_Q = 'cocoa (price OR prices OR futures OR grindings OR grind OR harve
 const NEWS_TAGS = [['Wybrzeże Kości Słoniowej', /ivory coast|côte d|cote d|ivorian/i], ['Ghana', /ghana|cocobod/i], ['Przemiał', /grind/i],
   ['Pogoda', /weather|rain|drought|dry|el ni|la ni|harmattan/i], ['Zbiory i dostawy', /harvest|crop|arrival|output|production|deliver/i],
   ['Zapasy', /inventor|stocks|warehouse/i], ['Ceny', /price|futures|rall|slump|surge|climb|fall|drop|record/i]];
+// tylko nagłówki o rynku (ceny, podaż, przemiał, kraje produkcji) – bez przepisów i ciekawostek o czekoladzie
+const NEWS_MARKET = /price|futures|market|grind|harvest|crop|arrival|export|ICCO|ivory|côte|ghana|cocobod|nigeria|cameroon|ecuador|supply|deficit|surplus|inventor|stocks|weather|rain|drought|farmer|farmgate|tariff|trader|hedge|fund|bean|mid-crop|main crop|season/i;
 const decode = s => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n)).trim();
 export function parseNews(xml, now = Date.now()) {
   const out = [], seen = new Set();
@@ -76,7 +78,7 @@ export function parseNews(xml, now = Date.now()) {
     let t = g('title'); const src = g('source'), link = g('link'), at = Date.parse(g('pubDate'));
     if (src && t.endsWith(' - ' + src)) t = t.slice(0, -(src.length + 3));
     if (!t || !/^https:\/\//.test(link) || !isFinite(at) || at > now + 36e5 || !/cocoa|cacao|chocolate/i.test(t)) continue;
-    if (/overview \(|price today|futures price|stock price|\bquote\b/i.test(t)) continue;
+    if (/overview|price today|futures price|stock price|\bquote\b|recipe|ranked|best hot|mixes|suppliers|top products|^cropped/i.test(t) || !NEWS_MARKET.test(t)) continue;
     const key = t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 60); if (seen.has(key)) continue; seen.add(key);
     out.push({ t, src, link, at: new Date(at).toISOString(), tags: NEWS_TAGS.filter(([, re]) => re.test(t)).map(([n]) => n).slice(0, 2) });
   }
@@ -84,13 +86,13 @@ export function parseNews(xml, now = Date.now()) {
 }
 export async function updateNews(now = Date.now()) {
   let prev = null; try { prev = JSON.parse(await readFile(NEWS, 'utf8')); } catch {}
-  if (prev && now - Date.parse(prev.updated) < NEWS_EVERY) return;
+  if (prev && prev.query === NEWS_Q && prev.v === 2 && now - Date.parse(prev.updated) < NEWS_EVERY) return;
   const url = 'https://news.google.com/rss/search?q=' + encodeURIComponent(NEWS_Q) + '&hl=en-US&gl=US&ceid=US:en';
   const r = await fetchImpl(url, { headers: { 'User-Agent': 'Mozilla/5.0 (kakao-app)' } });
   if (!r.ok) throw new Error('HTTP ' + r.status);
   const items = parseNews(await r.text(), now);
   if (items.length < 3) throw new Error('za mało wiadomości (' + items.length + ')');
-  await writeFile(NEWS, JSON.stringify({ updated: new Date(now).toISOString(), source: 'Google News', query: NEWS_Q, items }));
+  await writeFile(NEWS, JSON.stringify({ updated: new Date(now).toISOString(), v: 2, source: 'Google News', query: NEWS_Q, items }));
   console.log('Zapisano news.json:', items.length, 'nagłówków');
 }
 export function moveAlerts(items, alerts) {
