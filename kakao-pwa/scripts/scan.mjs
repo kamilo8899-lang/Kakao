@@ -180,7 +180,8 @@ export async function main(now = Date.now()) {
     catch (e) { errors.push(name + ': ' + e.message); }
   }
   const hist = { surowce: study(com), akcje: study(stk) };
-  const lastDay = Math.max(...[...com, ...stk].map(x => x.rows.at(-1)?.day || 0));
+  // ostatnia sesja tylko z pełnych serii (uszkodzona seria Yahoo z 1 sesją nie może przesuwać daty przeglądu)
+  const lastDay = Math.max(...[...com, ...stk].filter(x => x.rows.length >= 260).map(x => x.rows.at(-1)?.day || 0));
   const setups = [];
   for (const x of [...com, ...stk]) {
     const n = x.rows.length; if (n < 260) continue;
